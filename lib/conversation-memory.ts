@@ -14,9 +14,11 @@ import {
   type Unsubscribe,
 } from "firebase/firestore"
 import { db } from "./firebase-auth"
+import type { CounterKnowledgeBundle } from "./types/counter-coaching"
 
 export type DeviceType = "pc" | "samsung_mobile" | "whatsapp"
 export type MessageRole = "user" | "model"
+export type MessageStatus = "sending" | "sent" | "delivered" | "read"
 
 /**
  * מודל מסמך שיחה ראשי (קולקציית conversations)
@@ -43,6 +45,9 @@ export interface MessageDocument {
   device: DeviceType
   isNormalizedOrder: boolean
   orderData?: Record<string, unknown>
+  status?: MessageStatus
+  deliveredAt?: Timestamp | ReturnType<typeof serverTimestamp> | string | null
+  readAt?: Timestamp | ReturnType<typeof serverTimestamp> | string | null
 }
 
 /**
@@ -95,7 +100,10 @@ export async function saveMessage(
   device: DeviceType = "pc",
   isNormalizedOrder: boolean = false,
   orderData?: Record<string, unknown>,
-  userMeta?: { userId?: string; userName?: string; userRole?: string }
+  userMeta?: { userId?: string; userName?: string; userRole?: string },
+  status: MessageStatus = "read",
+  deliveredAt?: any,
+  readAt?: any
 ): Promise<string> {
   const fallbackId = `msg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`
   if (!db) {
@@ -115,6 +123,9 @@ export async function saveMessage(
       timestamp: nowTimestamp,
       device,
       isNormalizedOrder,
+      status,
+      deliveredAt: deliveredAt || nowTimestamp,
+      readAt: readAt || (status === "read" ? nowTimestamp : null),
       ...(orderData ? { orderData } : {}),
     }
 
@@ -250,6 +261,9 @@ export function listenToConversation(
             device: data.device,
             isNormalizedOrder: Boolean(data.isNormalizedOrder),
             orderData: data.orderData,
+            status: data.status || "read",
+            deliveredAt: data.deliveredAt,
+            readAt: data.readAt,
           })
         })
 
@@ -281,14 +295,10 @@ export function messageDocumentToUIMessage(doc: MessageDocument): {
   createdAt: Date
   device?: DeviceType
   isNormalizedOrder?: boolean
-  isIncomingWhatsApp?: boolean
-  senderName?: string
-  senderPhone?: string
-  whatsappStatus?: "sent" | "received" | "delivered" | "failed"
-  location?: { latitude: number; longitude: number } | null
-  wazeUrl?: string | null
-  recipientPhone?: string
-  recipientName?: string
+  status?: MessageStatus
+  deliveredAt?: Date | string
+  readAt?: Date | string
+  counterData?: CounterKnowledgeBundle
 } {
   let createdDate = new Date()
   if (doc.timestamp) {
@@ -299,25 +309,30 @@ export function messageDocumentToUIMessage(doc: MessageDocument): {
     }
   }
 
-  const orderData = doc.orderData as Record<string, any> | undefined
-  const isIncomingWhatsApp = Boolean(orderData?.isIncomingCustomerMessage)
-  const isWhatsAppDispatched = Boolean(orderData?.dispatchedToWhatsApp)
+  const parseTimestamp = (val: any): Date | string | undefined => {
+    if (!val) return undefined
+    if (typeof val?.toDate === "function") return val.toDate()
+    if (val instanceof Date) return val
+    if (typeof val === "string") return val
+    return undefined
+  }
+
+  const counterData =
+    doc.orderData && typeof doc.orderData === "object" && "counterData" in doc.orderData
+      ? (doc.orderData.counterData as CounterKnowledgeBundle | undefined)
+      : undefined
 
   return {
     id: doc.id || `msg_${Math.random().toString(36).substring(2, 9)}`,
-    role: isIncomingWhatsApp ? "user" : (doc.role === "model" ? "assistant" : "user"),
+    role: doc.role === "model" ? "assistant" : "user",
     content: doc.text,
     createdAt: createdDate,
     device: doc.device,
     isNormalizedOrder: doc.isNormalizedOrder,
-    isIncomingWhatsApp,
-    senderName: orderData?.whatsappSender as string | undefined,
-    senderPhone: orderData?.whatsappPhone as string | undefined,
-    whatsappStatus: isIncomingWhatsApp ? "received" : isWhatsAppDispatched ? "sent" : undefined,
-    location: (orderData?.location as { latitude: number; longitude: number } | null) || null,
-    wazeUrl: (orderData?.wazeUrl as string | null) || null,
-    recipientPhone: orderData?.recipientPhone as string | undefined,
-    recipientName: orderData?.recipientName as string | undefined,
+    status: doc.status || "read",
+    deliveredAt: parseTimestamp(doc.deliveredAt),
+    readAt: parseTimestamp(doc.readAt),
+    ...(counterData ? { counterData } : {}),
   }
 }
 

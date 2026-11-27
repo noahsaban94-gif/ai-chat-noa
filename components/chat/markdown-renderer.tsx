@@ -7,6 +7,7 @@ import { AnalysisWordSpan } from "./analysis-word-span"
 import { Sparkles, Database, FolderCheck, PackageCheck } from "lucide-react"
 import parse, { HTMLReactParserOptions, Element, DOMNode, domToReact } from "html-react-parser"
 import { YouTubeEmbed } from "./youtube-embed"
+import { ProductVideoEmbed } from "./product-video-embed"
 import { extractYouTubeVideoId, TRAINING_PRODUCTS } from "@/lib/training-videos"
 
 interface MarkdownRendererProps {
@@ -794,22 +795,23 @@ export function MarkdownRenderer({
     )
   }
 
-  // Parse text and render embedded YouTube videos seamlessly when links are present
+  // Parse text and render embedded YouTube, Google Drive, or direct MP4/WebM videos seamlessly when links are present
   const renderTextWithYouTubeVideos = (text: string, partIndex: number, animated: boolean) => {
-    // Matches markdown YouTube links: [title](url) or standalone YouTube URLs
-    const ytRegex = /(?:\[([^\]]+)\]\((https?:\/\/(?:www\.)?(?:youtube\.com\/(?:watch\?v=|embed\/|v\/)|youtu\.be\/)[a-zA-Z0-9_-]{11}[^)]*)\)|(https?:\/\/(?:www\.)?(?:youtube\.com\/(?:watch\?v=|embed\/|v\/)|youtu\.be\/)[a-zA-Z0-9_-]{11}(?:[^\s\n()<>]*)))/g
+    // Matches YouTube links, direct video files (.mp4/.webm/.mov), or Google Drive /file/d/ links (excluding markdown images ![alt](url))
+    const videoRegex =
+      /(?<!!)(?:\[([^\]]+)\]\((https?:\/\/(?:(?:www\.)?(?:youtube\.com\/(?:watch\?v=|embed\/|v\/)|youtu\.be\/)[a-zA-Z0-9_-]{11}[^)]*|drive\.google\.com\/file\/d\/[a-zA-Z0-9_-]+[^)]*|[^)]+\.(?:mp4|webm|mov|m4v|ogg)(?:\?[^)]*)?))\)|(https?:\/\/(?:(?:www\.)?(?:youtube\.com\/(?:watch\?v=|embed\/|v\/)|youtu\.be\/)[a-zA-Z0-9_-]{11}(?:[^\s\n()<>]*)|drive\.google\.com\/file\/d\/[a-zA-Z0-9_-]+(?:\/[^\s\n()<>]*)?|[^\s\n()<>]+\.(?:mp4|webm|mov|m4v|ogg)(?:\?[^\s\n()<>]*)?)))/gi
 
-    if (!ytRegex.test(text)) {
+    if (!videoRegex.test(text)) {
       return animated ? renderAnimatedInlineMarkdown(text) : renderPlainInlineMarkdown(text)
     }
 
-    ytRegex.lastIndex = 0
+    videoRegex.lastIndex = 0
 
     const chunks: React.ReactNode[] = []
     let lastIndex = 0
     let match: RegExpExecArray | null
 
-    while ((match = ytRegex.exec(text)) !== null) {
+    while ((match = videoRegex.exec(text)) !== null) {
       const matchIndex = match.index
       const fullMatch = match[0]
       const linkTitle = match[1]
@@ -835,6 +837,18 @@ export function MarkdownRenderer({
               videoId={videoId}
               url={rawUrl}
               title={displayTitle}
+            />
+          </div>,
+        )
+      } else if (
+        /drive\.google\.com\/file\/d\//i.test(rawUrl) ||
+        /\.(mp4|webm|mov|m4v|ogg)(?:\?|$)/i.test(rawUrl)
+      ) {
+        chunks.push(
+          <div key={`vid-${partIndex}-${matchIndex}`} className="w-full my-2.5">
+            <ProductVideoEmbed
+              url={rawUrl}
+              title={linkTitle || "סרטון מוצר | גיליון מילון_לוגיסטי"}
             />
           </div>,
         )

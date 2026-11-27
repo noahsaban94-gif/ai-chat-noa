@@ -1,17 +1,24 @@
 /**
  * lib/product-media-server.ts
- * 
- * מודול צד-שרת מורחב לסנכרון תמונות מוצר של ח. סבן:
- * 1. סריקה דינמית של קובצי תמונות מוצר מקומיים ב-public/products/ + זיהוי קבצים בתיקיית השורש
- * 2. חיבור חי לגיליון מילון_לוגיסטי (Google Sheet ID: 1VA9J6n9IYcooO_s2xOpnkvyDQWWQD3pfhh0cnenCkoA)
- *    עמודה K ("תמונה") — שליפת תמונות מלינקים חיצוניים (PostImage, Drive, URLs)
- * 3. קדימות היברידית: קובץ מקומי אמיתי שהועלה מקבל עדיפות עליונה, וקישור גיליון מעמודה K משמש כראשי או גיבוי מיידי
+ *
+ * מודול צד-שרת לסנכרון מלאי המוצרים, התמונות והסרטונים של ח. סבן:
+ * 1. סריקה דינמית של קבצים מקומיים ב-public/products/
+ * 2. חיבור חי לגיליון מילון_לוגיסטי (Google Sheet ID: 1FsLseQrKbIj_AvlE6-dW4J12Gr88P3uaoFVBjEcUjsw, gid=769309855)
+ *    כולל כל 17 העמודות: מק"ט, שם רשמי, קטגוריה, יח' מידה, מילות מפתח, פקדונות, משקל, מחסן, נהג,
+ *    מחיר מחירון (₪), אחוז הנחה (%), מחיר נטו לפני מע"מ (₪), מחסן מוצא, mediaCode, imageUrl, videoUrl.
+ * 3. שליפה ממוקדת לפי חיפוש בזמן אמת (כדי לתמוך ב-2,489 מוצרים מבלי להעמיס על חלון ההקשר של המודל).
  */
 
 import fs from "fs"
 import path from "path"
 import { PRODUCT_MEDIA_CATALOG } from "./product-media"
-import { fetchSheetLogisticsDictionary, type SheetLogisticsItem } from "./sheet-logistics-dictionary"
+import {
+  LOGISTICS_SPREADSHEET_ID,
+  fetchSheetLogisticsDictionary,
+  searchSheetLogistics,
+  isYouTubeUrl,
+  type SheetLogisticsItem,
+} from "./sheet-logistics-dictionary"
 import { extractSkuFromText } from "./product-data-service"
 import { TRAINING_PRODUCTS } from "./training-videos"
 
@@ -22,7 +29,7 @@ export interface ScannedProductMedia {
   fileName: string
   fileSize: number
   isRealUpload: boolean
-  source: "local_upload" | "sheet_column_k" | "catalog_default"
+  source: "local_upload" | "sheet_image_url" | "catalog_default"
 }
 
 export interface ResolvedProductMedia {
@@ -31,11 +38,14 @@ export interface ResolvedProductMedia {
   primaryUrl: string
   localUrl: string | null
   sheetUrl: string | null
+  videoUrl: string | null
   youtubeUrl: string | null
   hasLocalFile: boolean
   hasSheetUrl: boolean
+  hasVideoUrl: boolean
   isRealLocalUpload: boolean
-  source: "local_upload" | "sheet_column_k" | "catalog_default" | "fallback"
+  source: "local_upload" | "sheet_image_url" | "catalog_default" | "fallback"
+  sheetItem?: SheetLogisticsItem | null
 }
 
 const PRODUCTS_DIR = path.join(process.cwd(), "public/products")
@@ -57,11 +67,10 @@ function syncRootUploadedImages(): void {
       if (imgExtRegex.test(file)) {
         const rootPath = path.join(rootDir, file)
         const targetPath = path.join(PRODUCTS_DIR, file)
-        
+
         try {
           const stats = fs.statSync(rootPath)
           if (stats.isFile() && stats.size > 0) {
-            // אם הקובץ לא קיים ב-public/products או שונה בגודלו, נעתיק
             if (!fs.existsSync(targetPath) || fs.statSync(targetPath).size !== stats.size) {
               fs.copyFileSync(rootPath, targetPath)
               console.log(`[ProductMediaServer] Synced root image ${file} to public/products/`)
@@ -78,13 +87,12 @@ function syncRootUploadedImages(): void {
 }
 
 /**
- * סורק את ספריית public/products ומחזיר מיפוי עדכני של כל המק"טים לקובץ התמונה האמיתי שלהם
+ * סורק את ספריית public/products ומחזיר מיפוי עדכני של כל המק"טים לקובץ התמונה המקומי שלהם
  */
 export function scanProductMediaFiles(): Record<string, ScannedProductMedia> {
   const result: Record<string, ScannedProductMedia> = {}
 
   try {
-    // 1. סנכרון מקדים של קבצים שהועלו לשורש הפרויקט
     syncRootUploadedImages()
 
     if (!fs.existsSync(PRODUCTS_DIR)) {
@@ -93,8 +101,7 @@ export function scanProductMediaFiles(): Record<string, ScannedProductMedia> {
     }
 
     const files = fs.readdirSync(PRODUCTS_DIR)
-    
-    // סדר עדיפויות לסיומות מקומיות: jpg > png > jpeg > webp > svg
+
     const extPriority: Record<string, number> = {
       ".jpg": 1,
       ".png": 2,
@@ -112,15 +119,13 @@ export function scanProductMediaFiles(): Record<string, ScannedProductMedia> {
 
       const filePath = path.join(PRODUCTS_DIR, file)
       const stats = fs.statSync(filePath)
-      
+
       const sku = baseName
       const catalogInfo = PRODUCT_MEDIA_CATALOG[sku]
       const name = catalogInfo?.name || `מוצר מק"ט ${sku}`
       const url = `/products/${file}`
-      // קובץ אמיתי נחשב אם אינו SVG וגודלו מעל 100 בתים
       const isRealUpload = ext !== ".svg" && stats.size > 100
 
-      // אם כבר יש קובץ עבור המק"ט, נשמור את בעל העדיפות הגבוהה יותר
       const existing = result[sku]
       if (!existing) {
         result[sku] = {
@@ -136,7 +141,7 @@ export function scanProductMediaFiles(): Record<string, ScannedProductMedia> {
         const existingExt = path.extname(existing.fileName).toLowerCase()
         const currentScore = (isRealUpload ? 0 : 10) + (extPriority[ext] || 99)
         const existingScore = (existing.isRealUpload ? 0 : 10) + (extPriority[existingExt] || 99)
-        
+
         if (currentScore < existingScore) {
           result[sku] = {
             sku,
@@ -158,29 +163,40 @@ export function scanProductMediaFiles(): Record<string, ScannedProductMedia> {
 }
 
 /**
- * מבצע רזולוציה מלאה והיברידית של תמונת מוצר לפי מק"ט:
- * בודק קובץ מקומי במאגר + קישור מגיליון עמודה K ומחזיר את שניהם יחד עם הקישור המועדף
+ * מבצע רזולוציה מלאה והיברידית של נתוני מוצר, תמונה וסרטון לפי מק"ט או mediaCode
  */
 export async function resolveProductMedia(sku: string): Promise<ResolvedProductMedia> {
-  const cleanSku = String(sku || "").trim().toLowerCase()
+  const rawClean = String(sku || "").trim().toLowerCase()
+  const cleanSku = rawClean.startsWith("sku_") ? rawClean.slice(4) : rawClean
   const scanned = scanProductMediaFiles()
   const local = scanned[cleanSku]
-  
+
   let sheetUrl: string | null = null
+  let sheetVideoUrl: string | null = null
   let sheetYoutubeUrl: string | null = null
+  let sheetItem: SheetLogisticsItem | null = null
   let productName = local?.name || PRODUCT_MEDIA_CATALOG[cleanSku]?.name || `מוצר ${cleanSku}`
 
   try {
     const sheetItems = await fetchSheetLogisticsDictionary()
-    const match = sheetItems.find((i) => i.sku.toLowerCase() === cleanSku)
+    const match = sheetItems.find(
+      (i) =>
+        i.sku.toLowerCase() === cleanSku ||
+        i.sku.toLowerCase() === rawClean ||
+        (i.mediaCode && i.mediaCode.toLowerCase() === rawClean)
+    )
     if (match) {
+      sheetItem = match
       if (match.imageUrl) {
         sheetUrl = match.imageUrl
-      } else if (match.productImageColJ && match.productImageColJ.startsWith("http")) {
-        sheetUrl = match.productImageColJ
+      }
+      if (match.videoUrl) {
+        sheetVideoUrl = match.videoUrl
       }
       if (match.youtubeUrl) {
         sheetYoutubeUrl = match.youtubeUrl
+      } else if (match.videoUrl && isYouTubeUrl(match.videoUrl)) {
+        sheetYoutubeUrl = match.videoUrl
       }
       if (match.name) {
         productName = match.name
@@ -190,7 +206,6 @@ export async function resolveProductMedia(sku: string): Promise<ResolvedProductM
     console.warn("[ProductMediaServer] Sheet fetch error during resolve:", e)
   }
 
-  // איתור סרטון הדרכה
   let youtubeUrl: string | null = sheetYoutubeUrl
   if (!youtubeUrl) {
     const trainingMatch = TRAINING_PRODUCTS.find(
@@ -203,14 +218,10 @@ export async function resolveProductMedia(sku: string): Promise<ResolvedProductM
     }
   }
 
+  const videoUrl = sheetVideoUrl || youtubeUrl
   const localUrl = local ? local.url : null
   const isRealLocalUpload = Boolean(local?.isRealUpload)
 
-  // קדימות:
-  // 1. קובץ מקומי אמיתי שהועלה לשרת (מהיר, יציב וללא תלות בשרת חיצוני)
-  // 2. קישור ישיר מגיליון מילון_לוגיסטי עמודה K
-  // 3. קובץ מקומי מובנה (כגון SVG)
-  // 4. תמונת ברירת מחדל
   let primaryUrl = "/products/default-building-material.svg"
   let source: ResolvedProductMedia["source"] = "fallback"
 
@@ -219,23 +230,26 @@ export async function resolveProductMedia(sku: string): Promise<ResolvedProductM
     source = "local_upload"
   } else if (sheetUrl) {
     primaryUrl = sheetUrl
-    source = "sheet_column_k"
+    source = "sheet_image_url"
   } else if (localUrl) {
     primaryUrl = localUrl
     source = "catalog_default"
   }
 
   return {
-    sku: cleanSku,
+    sku: sheetItem?.sku || cleanSku,
     name: productName,
     primaryUrl,
     localUrl,
     sheetUrl,
+    videoUrl,
     youtubeUrl,
     hasLocalFile: Boolean(localUrl),
     hasSheetUrl: Boolean(sheetUrl),
+    hasVideoUrl: Boolean(videoUrl),
     isRealLocalUpload,
     source,
+    sheetItem,
   }
 }
 
@@ -247,15 +261,52 @@ export async function getLiveProductImageUrl(sku: string): Promise<string> {
   return resolved.primaryUrl
 }
 
+function formatSheetProductDetails(item: SheetLogisticsItem, resolvedPrimaryUrl?: string): string {
+  const parts: string[] = [
+    `- **מק״ט ראשי (SKU):** ${item.sku}${item.mediaCode ? ` | **mediaCode:** ${item.mediaCode}` : ""}`,
+    `- **שם מוצר רשמי (קומקס):** ${item.name}`,
+    `- **קטגוריה לוגיסטית:** ${item.category || "לא צוין"} | **יחידת מידה:** ${item.unit || "יח'"} | **משקל יח':** ${item.weightKg || 0} ק"ג`,
+  ]
+
+  const warehouses: string[] = []
+  if (item.warehouse) warehouses.push(`מחסן מקור ברירת מחדל: ${item.warehouse}`)
+  if (item.originWarehouse) warehouses.push(`מחסן מוצא: ${item.originWarehouse}`)
+  if (item.driver) warehouses.push(`שיוך נהג ומשאית: ${item.driver}`)
+  if (warehouses.length > 0) parts.push(`- **לוגיסטיקה ושינוע:** ${warehouses.join(" | ")}`)
+
+  const depositsList = [item.deposits, item.depositsSecondary]
+    .filter(Boolean)
+    .filter((v, idx, arr) => arr.indexOf(v) === idx)
+  if (depositsList.length > 0) {
+    parts.push(`- **סיווג וחישוב פקדונות:** ${depositsList.join(" / ")}`)
+  }
+
+  const priceParts: string[] = []
+  if (item.listPrice != null) priceParts.push(`מחיר מחירון: ${item.listPrice.toFixed(2)} ₪`)
+  if (item.discountPercent != null) priceParts.push(`אחוז הנחה: ${item.discountPercent}%`)
+  if (item.netPrice != null) priceParts.push(`מחיר נטו לפני מע״מ: ${item.netPrice.toFixed(2)} ₪`)
+  if (priceParts.length > 0) {
+    parts.push(`- **תמחור חי מהגיליון:** ${priceParts.join(" | ")}`)
+  }
+
+  const imgToUse = resolvedPrimaryUrl || item.imageUrl
+  if (imgToUse) {
+    parts.push(`- **imageUrl (לשליפה כתמונה):** \`${imgToUse}\``)
+  }
+  const vidToUse = item.videoUrl || item.youtubeUrl
+  if (vidToUse) {
+    parts.push(`- **videoUrl (סרטון מוצר להטמעה):** \`${vidToUse}\``)
+  }
+
+  return parts.join("\n")
+}
+
 /**
- * מייצר טקסט הנחיות עדכני עבור נועה AI עם כל התמונות הקיימות כעת במערכת,
- * כולל קבצים מקומיים (במאגר המקומי) ולינקים חיים מגיליון מילון_לוגיסטי (עמודה K)!
+ * מייצר הנחיה תמציתית ובריאה עבור נועה AI לגבי סנכרון מלאי המוצרים המלא (מבלי להזריק 2,489 שורות למודל)
  */
 export async function buildProductMediaPrompt(): Promise<string> {
   const scanned = scanProductMediaFiles()
-  const scannedSkus = Object.keys(scanned)
 
-  // שליפת נתונים מגיליון מילון_לוגיסטי (Google Sheet)
   let sheetItems: SheetLogisticsItem[] = []
   try {
     sheetItems = await fetchSheetLogisticsDictionary()
@@ -263,160 +314,136 @@ export async function buildProductMediaPrompt(): Promise<string> {
     console.warn("Could not load sheet items for prompt:", err)
   }
 
-  // איסוף כל המק"טים עם קישורי תמונה פעילים מהגיליון (עמודה K)
-  const sheetImageMap = new Map<string, SheetLogisticsItem>()
+  const sheetImageCount = sheetItems.filter((i) => Boolean(i.imageUrl)).length
+  const sheetVideoCount = sheetItems.filter((i) => Boolean(i.videoUrl || i.youtubeUrl)).length
+  const sheetPriceCount = sheetItems.filter((i) => i.netPrice != null || i.listPrice != null).length
+
+  const sheetBySku = new Map<string, SheetLogisticsItem>()
   for (const item of sheetItems) {
-    if (item.imageUrl) {
-      sheetImageMap.set(item.sku.toLowerCase(), item)
-    }
+    sheetBySku.set(item.sku.toLowerCase(), item)
   }
 
-  const itemsLines: string[] = []
-
-  // 1. מיפוי מוצרים מהקטלוג המרכזי
-  for (const [sku, item] of Object.entries(PRODUCT_MEDIA_CATALOG)) {
+  // רק מוצרי הליבה המובילים בקטלוג הבסיס (~15 פריטים) — שאר 2,489 הפריטים נשלפים בזמן אמת ב-buildTargetedProductMediaSnippet!
+  const featuredLines: string[] = []
+  for (const [sku, item] of Object.entries(PRODUCT_MEDIA_CATALOG).slice(0, 15)) {
     const cleanSku = sku.toLowerCase()
     const liveLocal = scanned[cleanSku]
-    const sheetItem = sheetImageMap.get(cleanSku)
+    const sheetItem = sheetBySku.get(cleanSku)
 
-    let activeUrl = liveLocal ? liveLocal.url : item.imagePath
-    let badge = ""
+    const activeUrl = liveLocal?.isRealUpload
+      ? liveLocal.url
+      : sheetItem?.imageUrl || liveLocal?.url || item.imagePath
 
-    if (liveLocal?.isRealUpload) {
-      activeUrl = liveLocal.url
-      badge = ` [📸 קובץ מקומי אמיתי בשרת: ${liveLocal.url}]`
-      if (sheetItem?.imageUrl) {
-        badge += ` [📊 קיים גם קישור גיליון עמודה K: ${sheetItem.imageUrl}]`
-      }
-    } else if (sheetItem?.imageUrl) {
-      activeUrl = sheetItem.imageUrl
-      badge = ` [📊 מחובר לגיליון מילון_לוגיסטי עמודה K: ${sheetItem.imageUrl}]`
-    } else if (liveLocal) {
-      badge = ` [📁 קטלוג בסיס: ${liveLocal.url}]`
-    }
+    const priceNote =
+      sheetItem?.netPrice != null
+        ? ` | מחיר נטו: ${sheetItem.netPrice} ₪`
+        : sheetItem?.listPrice != null
+        ? ` | מחירון: ${sheetItem.listPrice} ₪`
+        : ""
+    const videoNote = sheetItem?.videoUrl ? ` | videoUrl: ${sheetItem.videoUrl}` : ""
 
-    itemsLines.push(`- מק"ט **${sku}** ⬅️ "${item.name}"${badge} ⬅️ ![${item.name}](${activeUrl})`)
-  }
-
-  // 2. פריטים נוספים מהגיליון שיש להם קישור תמונה אך אינם בקטלוג הבסיסי
-  sheetImageMap.forEach((sheetItem, sku) => {
-    if (!PRODUCT_MEDIA_CATALOG[sku]) {
-      const liveLocal = scanned[sku]
-      let activeUrl = sheetItem.imageUrl || ""
-      let badge = ` [📊 מחובר לגיליון מילון_לוגיסטי - עמודה K]`
-      
-      if (liveLocal?.isRealUpload) {
-        activeUrl = liveLocal.url
-        badge = ` [📸 קובץ מקומי אמיתי הועלה לשרת: ${liveLocal.url}] [📊 קישור גיליון: ${sheetItem.imageUrl}]`
-      }
-
-      itemsLines.push(
-        `- מק"ט **${sku}** ⬅️ "${sheetItem.name}"${badge} ⬅️ ![${sheetItem.name}](${activeUrl})`
-      )
-    }
-  })
-
-  // 3. מק"טים מקומיים שהועלו ישירות ולא נמצאים בקטלוג הבסיס או בגיליון
-  for (const sku of scannedSkus) {
-    if (!PRODUCT_MEDIA_CATALOG[sku] && !sheetImageMap.has(sku)) {
-      const live = scanned[sku]
-      itemsLines.push(`- מק"ט **${sku}** ⬅️ "${live.name}" [📸 קובץ מקומי שהועלה] ⬅️ ![${live.name}](${live.url})`)
-    }
+    featuredLines.push(
+      `- מק"ט **${sku}** (${sheetItem?.name || item.name}${priceNote})${videoNote} ⬅️ ![${
+        sheetItem?.name || item.name
+      }](${activeUrl})`
+    )
   }
 
   return `
-### 🖼️ הנחיות תמונות מוצר ומדיה (שילוב מאגר מקומי + גיליון מילון_לוגיסטי עמודה K):
-נועה AI מסונכרנת בזמן אמת לשני מאגרי מדיה מקבילים של החברה:
-1. **מאגר מקומי (public/products/):** קבצים פיזיים שהועלו לשרת (כגון 10002.jpg, 11501.jpg).
-2. **גיליון מילון_לוגיסטי (Google Sheets):** עמודה K ("תמונה") המכילה לינקים ישירים (PostImage, Google Drive, URLs).
+### 🖼️ מאגר מלאי מוצרים חי מגיליון מילון_לוגיסטי (Google Sheets):
+נועה AI מחוברת בזמן אמת לגיליון **מילון_לוגיסטי** (\`${LOGISTICS_SPREADSHEET_ID}\`):
+- **סה״כ פריטים במאגר החי:** ${sheetItems.length.toLocaleString("he-IL")} מק"טים פעילים
+- **מוצרים עם תמונה (imageUrl):** ${sheetImageCount.toLocaleString("he-IL")} | **עם תמחור נטו/מחירון:** ${sheetPriceCount.toLocaleString("he-IL")} | **עם סרטון (videoUrl):** ${sheetVideoCount.toLocaleString("he-IL")}
+- **מאגר תמונות מקומי (public/products/):** קבצים פיזיים מאומתים בשרת מקבלים עדיפות במקרה הצורך.
 
-חוקי ברזל להצגת תמונות מוצר:
-1. **שליפת תמונות מיידית:**
-   בכל פעם שהמשתמש שואל על מוצר, מבקש לראות מוצר, כותב "הציגי לי תמונת מוצר", מציין מק"ט (לדוגמה: 10002, 11501, 11511 וכו'), או מעלה/מזכיר חומר בניין — **את חייבת להציג לו מיד את תמונת המוצר שלו בתחביר Markdown**!
-   פורמט חובה:
+חוקי ברזל להצגת נתוני מוצר, תמונות וסרטונים:
+1. **שליפת תמונת מוצר מיידית:** בכל פעם שהמשתמש מבקש לראות מוצר, מזכיר מק"ט או שם מוצר מהמלאי, הציגי את התמונה שלו בשורה נפרדת בתחביר Markdown:
    \`![שם המוצר](כתובת-התמונה)\`
-   מקמי תמיד את התמונה בשורה נפרדת עם שורת רווח מעליה ומתחתיה כדי שתוצג ככרטיס מוצר ויזואלי מהודר.
-
-2. **תמונות קיימות ומאומתות במערכת לפי מק"ט (מאגר מקומי + קישורי גיליון):**
-${itemsLines.join("\n")}
-
-3. **דוגמאות מפורשות לשליפת תמונות מקובץ מקומי ומגיליון:**
-   * **עבור מק"ט 10002 (מלט אפור 25 ק"ג נשר — קיים במאגר המקומי):**
-     \`\`\`markdown
-     הנה תמונת המוצר עבור מק"ט **10002** (מלט אפור 25 ק"ג נשר):
-
-     ![מלט אפור 25 ק"ג נשר](/products/10002.jpg)
-     \`\`\`
-
-   * **עבור מק"ט 11501 (חול שק גדול — קיים במאגר המקומי + לינק עמודה K):**
-     \`\`\`markdown
-     הנה תמונת המוצר עבור מק"ט **11501** (חול שק גדול):
-
-     ![חול שק גדול (בלה)](/products/11501.jpg)
-     \`\`\`
-
-   * **עבור מק"ט 11511 (סומסום שק גדול — קישור גיליון עמודה K):**
-     \`\`\`markdown
-     הנה תמונת המוצר מתוך גיליון מילון_לוגיסטי עבור מק"ט **11511** (סומסום שק גדול):
-
-     ![סומסום שק גדול (בלה)](https://i.postimg.cc/7LWTYwrf/Gemini-Generated-Image-(6).png)
-     \`\`\`
-
-4. **מוצרים ללא תמונה ספציפית:**
-   אם הוזכר מוצר שאינו מופיע ברשימה ואין לו קובץ מקומי או לינק בעמודה K, השתמשי בתמונת ברירת המחדל:
+2. **שליפת סרטון מוצר (videoUrl):** כאשר קיים \`videoUrl\` למוצר (או כאשר המשתמש מבקש סרטון), הציגי את הקישור בשורה נפרדת לחלוטין (עם שורות ריקות מעל ומתחת) כדי שהנגן המובנה (YouTube / Google Drive / MP4) יוצג אוטומטית בתוך הצ'אט.
+3. **תמונת ברירת מחדל:** אם הוזכר מוצר ללא תמונה זמינה בגיליון או במאגר המקומי:
    \`![חומרי בניין סבן](/products/default-building-material.svg)\`
+
+מדגם מוצרי ליבה זמינים מיידית (שאר ${sheetItems.length} הפריטים נשלפים אוטומטית לפי השאילתה שלך):
+${featuredLines.join("\n")}
 `
 }
 
 /**
- * בונה הנחיה ממוקדת ומחייבת (Targeted Prompt Snippet) כאשר ההודעה הנוכחית של המשתמש מכילה מק"ט או בקשת תמונה
+ * מחפש ומצרף בזמן אמת את כל נתוני האמת של המוצרים הרלוונטיים מתוך 2,489 השורות של גיליון מילון_לוגיסטי
  */
 export async function buildTargetedProductMediaSnippet(userMessage: string): Promise<string> {
-  const detectedSku = extractSkuFromText(userMessage)
-  
-  // זיהוי לפי מילות מפתח מובילות אם לא זוהה מק"ט מפורש
-  let targetSku = detectedSku
-  if (!targetSku) {
-    if (/112260|גבס ירוק|ירוק 260|עמיד.*לחות|עמידות מוגברת|גבס למקלחות/i.test(userMessage)) targetSku = "112260"
-    else if (/חול|רמל|11501/i.test(userMessage)) targetSku = "11501"
-    else if (/סומסום|סמסם|11511/i.test(userMessage)) targetSku = "11511"
-    else if (/טיט|11551/i.test(userMessage)) targetSku = "11551"
-    else if (/מלט|נשר|10002/i.test(userMessage)) targetSku = "10002"
-    else if (/חמרה|11570/i.test(userMessage)) targetSku = "11570"
-    else if (/בלוק|12204/i.test(userMessage)) targetSku = "12204"
-    else if (/111260|גבס לבן/i.test(userMessage)) targetSku = "111260"
-  }
-
-  if (!targetSku) {
+  if (!userMessage || userMessage.trim().length < 2) {
     return ""
   }
 
-  const resolved = await resolveProductMedia(targetSku)
-  const isVideoRequested = /סרטון|הדרכה|וידאו|יוטיוב|youtube|video|katk/i.test(userMessage)
+  const detectedSku = extractSkuFromText(userMessage)
+  const isVideoRequested = /סרטון|הדרכה|וידאו|יוטיוב|youtube|video|videourl|מדריך|לראות.*סרט/i.test(userMessage)
+  const isImageRequested = /תמונה|תמונת|הצג|הראי|תראי|image|imageurl|איך נראה/i.test(userMessage)
 
-  let videoSection = ""
-  if (resolved.youtubeUrl) {
-    videoSection = `
-- **קישור סרטון הדרכה מקצועי (עמודה U / מילון לוגיסטי):** \`${resolved.youtubeUrl}\`
-${isVideoRequested || targetSku === "112260" ? `
-**חובה חמורה: המשתמש ביקש סרטון הדרכה או שאל על מוצר עם הדרכה!**
-עלייך לכלול בתשובתך את סרטון היוטיוב בתחביר Markdown הבא, בשורה נפרדת לחלוטין (כדי שנגן היוטיוב המשובץ יוצג מיד בממשק):
-[סרטון הדרכה מקצועי: ${resolved.name}](${resolved.youtubeUrl})
+  // 1. אם זוהה מק"ט מפורש, שלוף אותו במדויק
+  if (detectedSku) {
+    const resolved = await resolveProductMedia(detectedSku)
+    if (resolved.sheetItem || resolved.hasLocalFile || resolved.hasSheetUrl) {
+      const sheetItem = resolved.sheetItem || {
+        sku: resolved.sku,
+        name: resolved.name,
+        category: "חומרי בניין",
+        unit: "יח'",
+        keywords: "",
+        deposits: "",
+        weightKg: 0,
+        warehouse: "",
+        driver: "",
+        imageUrl: resolved.primaryUrl,
+        videoUrl: resolved.videoUrl || undefined,
+        youtubeUrl: resolved.youtubeUrl || undefined,
+      }
 
-בנוסף, הצג את שלבי היישום הטכניים העיקריים של המוצר (הכנת תשתית, מרווחי ניצבים 40 ס"מ בחדרים רטובים, הגבהה 10-15 מ"מ מהרצפה, שימוש בברגים עמידי קורוזיה ושפכטל עמיד לחות, ושכבת איטום סיקה 107 במקלחות).
-` : ""}`
+      const activeVideo = resolved.videoUrl || resolved.youtubeUrl
+      const videoBlock = activeVideo
+        ? `\n**סרטון המוצר (videoUrl) — חובה להציג בשורה נפרדת כדי שהנגן ייפתח:**\n${activeVideo}\n`
+        : ""
+
+      return `
+### 🎯 התאמת מק״ט מדויקת מתוך מאגר המלאי החי (גיליון מילון_לוגיסטי):
+${formatSheetProductDetails(sheetItem, resolved.primaryUrl)}
+
+**הנחיה מחייבת להצגת המוצר למשתמש:**
+הציגי את פרטי המוצר המלאים מתוך הגיליון (שם רשמי, מק״ט, מחיר/הנחה/מחסן/פקדון/משקל אם קיימים) והציגי את תמונת המוצר בשורה נפרדת לחלוטין:
+![${resolved.name}](${resolved.primaryUrl})
+${videoBlock}`
+    }
   }
 
-  return `
-### 🚨 חובה מיידית: מוצר זוהה בהודעת המשתמש — הציגי את תמונת המוצר${resolved.youtubeUrl ? " וסרטון ההדרכה" : ""}!
-המשתמש מתייחס כעת למוצר מק"ט **${resolved.sku}** (${resolved.name}).
-- **קובץ מקומי במערכת:** ${resolved.localUrl ? `${resolved.localUrl} (סטטוס: ${resolved.isRealLocalUpload ? "קובץ אמיתי" : "ברירת מחדל"})` : "לא קיים"}
-- **קישור מגיליון מילון_לוגיסטי (עמודה K):** ${resolved.sheetUrl || "לא קיים"}
-- **כתובת התמונה הראשית המחייבת לשימוש כעת:** \`${resolved.primaryUrl}\`
-${videoSection}
+  // 2. חיפוש חכם על פני כל 2,489 הפריטים בגיליון לפי מילות מפתח / שם / סלנג
+  const searchRes = await searchSheetLogistics(userMessage, { limit: 4 })
+  if (searchRes.items.length === 0) {
+    return ""
+  }
 
-**הנחיה בלתי ניתנת לערעור:**
-עלייך לכלול בתשובתך את תמונת המוצר המדויקת בתחביר Markdown הבא, בשורה נפרדת לחלוטין עם שורה ריקה מעליה ושורה ריקה מתחתיה:
-![${resolved.name}](${resolved.primaryUrl})
+  const scanned = scanProductMediaFiles()
+  const cards = searchRes.items.map((item) => {
+    const cleanSku = item.sku.toLowerCase()
+    const local = scanned[cleanSku]
+    const primaryUrl = local?.isRealUpload
+      ? local.url
+      : item.imageUrl || local?.url || "/products/default-building-material.svg"
+    return { item, primaryUrl }
+  })
+
+  return `
+### 📦 התאמות מלאי חיות מתוך גיליון מילון_לוגיסטי (${searchRes.totalCatalogCount.toLocaleString("he-IL")} מוצרים מסונכרנים):
+להלן המוצרים הרלוונטיים ביותר שנמצאו עכשיו בגיליון לפי פניית המשתמש:
+${cards
+  .map(
+    ({ item, primaryUrl }, idx) =>
+      `#### ${idx + 1}. ${item.name} (מק״ט ${item.sku})\n${formatSheetProductDetails(item, primaryUrl)}`
+  )
+  .join("\n\n")}
+
+**הוראות שימוש בנתונים שנשלפו:**
+- השתמשי בנתונים הרשמיים הללו (מק״ט, \`mediaCode\`, מחירים, מחסן מוצא, נהג, משקל ופקדונות) בלבד — אל תמציאי מחירים או מק״טים.
+- ${isImageRequested ? "המשתמש ביקש תמונה — " : ""}לכל מוצר רלוונטי שאת מציגה בתשובה, שלבי את תמונתו בשורה נפרדת בפורמט: \`![שם המוצר](imageUrl)\`
+- ${isVideoRequested ? "המשתמש ביקש סרטון — " : ""}אם קיים \`videoUrl\` למוצר הרלוונטי, הציגי אותו בשורה נפרדת כדי שהממשק יטמיע את הנגן.
 `
 }

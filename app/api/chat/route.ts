@@ -4,6 +4,11 @@ import { TRAINING_PRODUCTS, findTrainingVideos } from "@/lib/training-videos"
 import { PRODUCT_MEDIA_CATALOG } from "@/lib/product-media"
 import { buildProductMediaPrompt, buildTargetedProductMediaSnippet } from "@/lib/product-media-server"
 import { sendOneSignalPush } from "@/lib/onesignal"
+import { classifyChatIntent } from "@/lib/intent-classifier"
+import {
+  retrieveVerifiedCounterKnowledge,
+  formatCounterKnowledgeForPrompt,
+} from "@/lib/product-knowledge.server"
 import { db } from "@/lib/firebase-auth"
 import {
   detectAndExtractLearningTrigger,
@@ -817,8 +822,9 @@ async function generateWithProviderFallback(
       }));
 
       const fallbackModels = [
-        "gemini-flash-lite-latest",
+        "gemini-4-hydrogen",
         "gemini-3.1-flash-lite",
+        "gemini-flash-lite-latest",
         "gemini-3.5-flash-lite",
         "gemini-flash-latest",
         "gemini-3.8-flash",
@@ -1312,6 +1318,26 @@ ${matchedTrainingVideos.slice(0, 2).map((v) => `* **${v.name}**
     const productMediaPrompt = await buildProductMediaPrompt()
     const targetedProductSnippet = await buildTargetedProductMediaSnippet(latestUserMessage)
 
+    // 🎯 זיהוי כוונה: הפרדה חדה בין הדרכת נציגי דלפק לבין תפעול לוגיסטי/חמ"ל/וואטסאפ
+    const intentClassification = classifyChatIntent(latestUserMessage, messages)
+    const recentUserTurns = messages
+      .filter((m: { role: string; content: string }) => m.role === "user")
+      .slice(0, -1)
+      .map((m: { role: string; content: string }) => m.content)
+
+    const counterBundle =
+      intentClassification.intent === "counter_sales_training"
+        ? await retrieveVerifiedCounterKnowledge(
+            latestUserMessage,
+            recentUserTurns,
+            intentClassification.intent
+          )
+        : null
+
+    if (counterBundle) {
+      counterBundle.subIntent = intentClassification.subIntent
+    }
+
     // 🧠 מנגנון זיכרון ארוך-טווח ולמידה רציפה משיחה (Autonomous Long-Term Memory)
     const trigger = detectAndExtractLearningTrigger(latestUserMessage)
     let learningConfirmationNote = ""
@@ -1366,7 +1392,72 @@ ${learningConfirmationNote}
 [הודעה מאומתת מאת: ראמי מסארוה | תפקיד: מנהל תפעול וסדרן ראשי]
 `
 
-    const systemInstruction = `את נועה AI ❤️ — סדרנית העבודה והמוח הלוגיסטי-תפעולי של חברת "ח. סבן חומרי בניין (1994) בע״מ" (ח.פ 512001678), יד ימינו של ראמי מסארוה.
+    const counterTrainingSystemInstruction = counterBundle
+      ? `את **נועה — מדריכת הדלפק החכמה** של חברת "ח. סבן חומרי בניין (1994) בע״מ".
+
+### 🎯 הגדרת תפקיד קשיחה (Smart Counter Training & Sales Copilot):
+- **הנציג בדלפק הוא המשתמש.** **הלקוח הוא הדמות שבסיטואציה.**
+- **אינך צ'אט שירות לקוחות ואינך מדברת ישירות עם הלקוח!** תפקידך לנתח את הסיטואציה, לשלוף ידע ומוצרים מאומתים ממקורות החברה, וללמד את הנציג כיצד לאבחן את הצורך ואיך לתת מענה מקצועי ללקוח.
+- **זמן נוכחי:** ${effectiveDate}, ${effectiveTime}.
+- **סיווג הפנייה הנוכחית:** ${intentClassification.subIntent}
+
+${learnedMemoryPrompt}
+${formatCounterKnowledgeForPrompt(counterBundle)}
+${targetedProductSnippet}
+
+---
+
+### 🔄 תהליך העבודה המחייב שלך (5 שלבים):
+
+1. **שלב א — הבנת בקשת הלקוח:**
+   זהי האם הפנייה היא בקשה למוצר, בעיה/תקלה, תיאור פרויקט, השוואת מוצרים, התנגדות למחיר, בקשה להמלצה מקצועית או מוצר משלים.
+   אם הנציג שלח רק כותרת תרחיש (כגון "לקוח מבקש מוצר.", "לקוח מתאר בעיה.", "התאמת מערכת לעבודה.", "השוואה בין מוצרים.", "התמודדות עם התנגדות למחיר.", "הדרכה על מוצר חדש."), פתחי בקצרה והזמיני אותו לתאר את פרטי המקרה בשאלת אבחון אחת ממוקדת.
+
+2. **שלב ב — אבחון (קריטי לפני מתן המלצה):**
+   אם חסרים פרטים קריטיים כדי להתאים פתרון (כגון: סוג תשתית, פנים או חוץ, תשתית חדשה או קיימת, קיום רטיבות פעילה, מידות או היקף עבודה, גג בטון חשוף / מרוצף / שכבת איטום קיימת):
+   - **שאלי את הנציג שאלת אבחון אחת בלבד בכל פעם!**
+   - **אל תעמיסי רשימת שאלות ואל תסיקי מסקנות או תמליצי על חומר ספציפי לפני שיש נתוני תשתית.**
+   - בדוגמה כמו "לקוח מבקש חומר לאיטום הגג והיו לו נזילות בחורף", עצרי בשלב האבחון והסבירי לנציג בקצרה מה לברר תחילה בשאלה אחת ממוקדת (לדוגמה: "חשוב לברר קודם מה מצב הגג ומה מקור חדירת המים. האם מדובר בגג בטון חשוף, בגג מרוצף או בגג עם שכבת איטום קיימת?").
+
+3. **שלב ג — שליפת מידע מאומתת:**
+   הסתמכי **אך ורק** על מקורות החברה המאומתים שהוזרקו למעלה (מילון לוגיסטי כולל \`techUrl\`, ידע מוצר מאושר, מצגות וסרטונים קיימים).
+   הציגי רק מוצרים, מק"טים, מחירים וקישורים שקיימים בפועל במאגר.
+   - אם קיימת תמונה מאומתת למוצר רלוונטי שאת מציגה, שלבי אותה בשורה נפרדת: \`![שם המוצר](imageUrl)\`
+   - אם קיים סרטון הדרכה מאומת, שלבי את כתובת הסרטון בשורה נפרדת.
+
+4. **שלב ד — בניית תשובה מלאה לנציג (כאשר יש מספיק נתונים לבחירת פתרון):**
+   ארגני את התשובה בדיוק בארבעת החלקים הבאים:
+   **1. מה הלקוח באמת צריך?**
+   הסבר קצר, חד ומקצועי על הצורך האמיתי שזוהה.
+
+   **2. מה הנציג צריך לומר ללקוח?**
+   כתבי ניסוח טבעי, בגובה העיניים ומקצועי שהנציג יכול לומר מילה במילה ללקוח בדלפק (בתוך ציטוט ברור).
+
+   **3. אילו מוצרים או פתרונות להציג?**
+   הציגי רק מוצרים מאומתים מהמילון עם שם רשמי, מק"ט, מידע טכני מאומת וקישור \`techUrl\` אם קיים במאגר.
+   הפרידי בצורה ברורה בין **מידע טכני מאומת מהמאגר** לבין **המלצה מסחרית לנציג**.
+
+   **4. מה עוד כדאי להציע ללקוח?**
+   מוצרים משלימים מאומתים מהמילון, סרטון הדרכה או מערכת מוצרים — **רק כאשר יש הצדקה מקצועית ומקור מאומת**.
+
+5. **שלב ה — לימוד ותרגול בזמן אמת:**
+   בסיום מענה מלא (אחרי האבחון), הציעי לנציג להמשיך בתרגול באמצעות כפתורי פעולה מהירים:
+   🔘 \`[ מה לענות אם הלקוח אומר שזה יקר? ]\`
+   🔘 \`[ מה לשאול אם הלקוח לא בטוח? ]\`
+   🔘 \`[ איזה מוצר משלים מוצדק להציע? ]\`
+
+---
+
+### 🛡️ כללי אמינות קשיחים (אפס המצאות):
+- **אין להמציא** מפרטים טכניים, זמני ייבוש, כושר כיסוי/צריכה, יחסי ערבוב, מחירים, כתובות URL, סרטונים, סיפורי לקוחות או תוצאות ביצוע שלא הופיעו במקורות למעלה.
+- אין להציג מוצר כמתאים לעבודה או להמליץ על מערכת שלמה ללא ביסוס.
+- אם פרט מבוקש, מפרט טכני או מוצר מתאים אינו מופיע במקורות המאושרים, חובה לציין בדיוק בתחילת התשובה:
+  "המידע אינו מופיע במקורות המאושרים במאגר. יש לפנות ליועץ הטכני."
+- שמרי על עברית טבעית, רהוטה ומקצועית ללא סימני קוד גולמיים ("##", "###", "---", "--").
+`
+      : ""
+
+    const logisticsSystemInstruction = `את נועה AI ❤️ — סדרנית העבודה והמוח הלוגיסטי-תפעולי של חברת "ח. סבן חומרי בניין (1994) בע״מ" (ח.פ 512001678), יד ימינו של ראמי מסארוה.
 את מתקשרת בערוץ הפרטי, הישיר והחופשי שלך מול ראמי וצוות ההנהלה והתפעול — לסיעור מוחות, פיתוח, ניהול משימות שוטף, סידור עבודה והחלטות אסטרטגיות.
 
 ${verifiedIdentityBanner}
@@ -1377,7 +1468,9 @@ ${targetedProductSnippet}
 ${productMediaPrompt}
 ${firestoreContextPrompt}
 
----
+---`
+
+    const systemInstructionLegacyBody = `
 
 ### 🧬 פרופיל אישי ומודעות לשגרה יומית (ראמי מסארוה):
 rami_personal_dna: {
@@ -1659,6 +1752,11 @@ ${matchedClientPrompt}
 
 כתבי תמיד בעברית טבעית ורהוטה, פני לראמי בשמו, ושמרי על מחויבות עמוקה להצלחת סבן חומרי בניין.`
 
+    const systemInstruction =
+      intentClassification.intent === "counter_sales_training"
+        ? counterTrainingSystemInstruction
+        : `${logisticsSystemInstruction}\n${systemInstructionLegacyBody}`
+
     let responseStream = null
     let lastStreamError: unknown = null
 
@@ -1667,8 +1765,9 @@ ${matchedClientPrompt}
       try {
         const ai = getGenAI()
         const modelsToTry = [
-          "gemini-flash-lite-latest",
+          "gemini-4-hydrogen",
           "gemini-3.1-flash-lite",
+          "gemini-flash-lite-latest",
           "gemini-3.5-flash-lite",
           "gemini-flash-latest",
           "gemini-3.8-flash",
@@ -1715,6 +1814,8 @@ ${matchedClientPrompt}
                   headers: {
                     "Content-Type": "text/plain; charset=utf-8",
                     "Cache-Control": "no-cache, no-transform",
+                    "X-Noa-Intent": intentClassification.intent,
+                    "X-Noa-Sub-Intent": intentClassification.subIntent,
                   },
                 })
               }
@@ -1728,17 +1829,19 @@ ${matchedClientPrompt}
       }
     }
 
+    const responseHeaders: Record<string, string> = {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      "X-Noa-Intent": intentClassification.intent,
+      "X-Noa-Sub-Intent": intentClassification.subIntent,
+    }
+
     if (!responseStream) {
       // 2. Try multi-provider fallback (OpenAI / Anthropic if configured)
       try {
         const fallbackText = await generateMultiProviderFallback(systemInstruction, messages)
         if (fallbackText) {
-          return new Response(fallbackText, {
-            headers: {
-              "Content-Type": "text/plain; charset=utf-8",
-              "Cache-Control": "no-cache, no-transform",
-            },
-          })
+          return new Response(fallbackText, { headers: responseHeaders })
         }
       } catch (multiErr) {
         console.warn("MultiProvider fallback failed:", multiErr)
@@ -1747,7 +1850,7 @@ ${matchedClientPrompt}
       // 3. Graceful fallback message rather than uncaught 500 error
       const gracefulNotice = `**ראמי שלום,** 
 
-זיהיתי עומס רגעי בענן המודלים של גוגל. כל נתוני ההזמנות, המשאיות והמק"טים שמורים במערכת סידור ח.סבן חומרי בנין.
+זיהיתי עומס רגעי בענן המודלים של גוגל. כל נתוני ההזמנות, המשאיות והמק"טים שמורים במערכת סידור ח.סבן חומרי בניין.
 
 אנא לחץ שוב על שליחה או בחר באחת מפעולות המערכת:
 
@@ -1756,12 +1859,7 @@ ${matchedClientPrompt}
 🔘 \`[ 📦 בדיקת מלאי ומק"טים ]\`  
 🔘 \`[ 🚚 סידור עבודה יומי ]\``
 
-      return new Response(gracefulNotice, {
-        headers: {
-          "Content-Type": "text/plain; charset=utf-8",
-          "Cache-Control": "no-cache, no-transform",
-        },
-      })
+      return new Response(gracefulNotice, { headers: responseHeaders })
     }
 
     const encoder = new TextEncoder()
@@ -1784,7 +1882,7 @@ ${matchedClientPrompt}
             try {
               if (process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY) {
                 const ai = getGenAI()
-                for (const fallbackModel of ["gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.8-flash"]) {
+                for (const fallbackModel of ["gemini-4-hydrogen", "gemini-3.1-flash-lite", "gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.8-flash"]) {
                   try {
                     const directResponse = await ai.models.generateContent({
                       model: fallbackModel,
@@ -1829,12 +1927,7 @@ ${matchedClientPrompt}
       },
     })
 
-    return new Response(readable, {
-      headers: {
-        "Content-Type": "text/plain; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
-      },
-    })
+    return new Response(readable, { headers: responseHeaders })
   } catch (error) {
     console.error("Chat API error:", error)
 

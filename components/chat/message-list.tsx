@@ -4,9 +4,10 @@ import { useEffect, useRef, useState } from "react"
 import { MessageBubble } from "./message-bubble"
 import type { Message } from "./chat-shell"
 import { TypingIndicator } from "./typing-indicator"
-import { AlertCircle, RefreshCw, Calendar } from "lucide-react"
+import { AlertCircle, RefreshCw, Calendar, Package, AlertTriangle, Layers, Scale, Tag, GraduationCap, Truck, ClipboardList } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { AnimatedOrb } from "./animated-orb"
+import { cn } from "@/lib/utils"
 
 interface MessageListProps {
   messages: Message[]
@@ -190,42 +191,67 @@ export function MessageList({
     >
       {/* Empty state */}
       {messages.length === 0 && !error && !isStreaming && (
-        <div className="flex flex-col items-center justify-center h-full text-center text-stone-600 px-4" dir="rtl">
+        <div className="flex flex-col items-center justify-center min-h-[75%] text-center text-stone-700 px-4 py-6" dir="rtl">
           <div className={`mb-4 relative ${hasAnimated ? "orb-intro" : ""}`}>
             <img
               src="/assets/noa-profile.png"
-              alt="נועה AI - ח. סבן"
+              alt="נועה — מדריכת הדלפק החכמה | ח. סבן"
               className="w-24 h-24 sm:w-28 sm:h-28 rounded-full object-cover object-top border-4 border-blue-600 shadow-md ring-4 ring-blue-100/70"
               referrerPolicy="no-referrer"
             />
-            <span className="absolute -bottom-1 -left-1 text-2xl select-none filter drop-shadow">❤️</span>
           </div>
-          <h1 className={`text-2xl font-bold text-stone-800 ${hasAnimated ? "text-blur-intro" : ""}`}>
-            שלום ראמי, אני נועה AI ❤️
+          <h1 className={`text-xl sm:text-2xl font-bold text-stone-900 ${hasAnimated ? "text-blur-intro" : ""}`}>
+            נועה — מדריכת הדלפק החכמה
           </h1>
 
-          <p className="text-xs text-stone-600 mt-1 max-w-sm">
-            ערוץ השיחה הפרטי לניהול משימות שוטף, סידור עבודה,ממתינה.
+          <p className="text-xs sm:text-sm text-stone-600 mt-1.5 max-w-md leading-relaxed">
+            מעלים סיטואציה אמיתית מהדלפק, לומדים איך לאבחן את הצורך ומקבלים את הכלים לתת ללקוח מענה מקצועי.
           </p>
 
-          {/* Quick starter chips */}
-          <div className="flex flex-wrap items-center justify-center gap-2 mt-6 max-w-lg">
+          {/* 6 Counter Coaching Starter Scenarios */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mt-6 w-full max-w-2xl">
             {[
-              { icon: "📋", text: "סידור עבודה יומי לנהגים ולמשאיות" },
-              { icon: "🏗️", text: "בדיקת סטטוס מלאי חומרי בניין והזמנות רכש" },
-              { icon: "💡", text: "סיעור מוחות לפיתוח וייעול לוגיסטי" },
-              { icon: "⏱️", text: "מעקב אספקות וסגירת קצוות פתוחים" },
-            ].map((item, idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => onSendMessage?.(item.text)}
-                className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white/90 hover:bg-emerald-50 hover:text-emerald-800 hover:border-emerald-300 border border-stone-200/80 text-stone-700 text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-95"
-              >
-                <span>{item.icon}</span>
-                <span>{item.text}</span>
-              </button>
-            ))}
+              { icon: Package, text: "לקוח מבקש מוצר." },
+              { icon: AlertTriangle, text: "לקוח מתאר בעיה." },
+              { icon: Layers, text: "התאמת מערכת לעבודה." },
+              { icon: Scale, text: "השוואה בין מוצרים." },
+              { icon: Tag, text: "התמודדות עם התנגדות למחיר." },
+              { icon: GraduationCap, text: "הדרכה על מוצר חדש." },
+            ].map((item, idx) => {
+              const Icon = item.icon
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => onSendMessage?.(item.text)}
+                  className="flex items-center justify-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-white/95 hover:bg-emerald-50 hover:text-emerald-900 hover:border-emerald-300 border border-stone-200/90 text-stone-800 text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-95 text-right"
+                >
+                  <Icon className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span>{item.text}</span>
+                </button>
+              )
+            })}
+          </div>
+
+          {/* Quiet secondary logistics dispatch shortcuts */}
+          <div className="flex flex-wrap items-center justify-center gap-2 mt-5 pt-4 border-t border-stone-200/70 w-full max-w-md">
+            <span className="text-[11px] text-stone-500 font-medium">חמ״ל לוגיסטיקה:</span>
+            <button
+              type="button"
+              onClick={() => onSendMessage?.("סידור עבודה יומי לנהגים ולמשאיות")}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-stone-100/90 hover:bg-stone-200/80 border border-stone-200 text-[11px] font-medium text-stone-700 transition-colors cursor-pointer"
+            >
+              <Truck className="w-3 h-3 text-stone-600" />
+              <span>סידור עבודה יומי</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onSendMessage?.("בדיקת סטטוס מלאי חומרי בניין והזמנות רכש")}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-stone-100/90 hover:bg-stone-200/80 border border-stone-200 text-[11px] font-medium text-stone-700 transition-colors cursor-pointer"
+            >
+              <ClipboardList className="w-3 h-3 text-stone-600" />
+              <span>מלאי ומק״טים</span>
+            </button>
           </div>
         </div>
       )}

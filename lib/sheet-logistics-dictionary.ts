@@ -1,12 +1,28 @@
 /**
  * lib/sheet-logistics-dictionary.ts
- * 
- * חיבור וסנכרון ישיר של נועה AI לגיליון מילון_לוגיסטי:
- * Spreadsheet ID: 1VA9J6n9IYcooO_s2xOpnkvyDQWWQD3pfhh0cnenCkoA
- * Tab: מילון_לוגיסטי
- * עמודה K (אינדקס 10): "תמונה" (קישור לתמונת מוצר)
- * 
- * כולל מנגנון מטמון (cache) חי בזיכרון, פרסור עמיד של CSV, ותמיכה בקישורי אינטרנט ישירים.
+ *
+ * חיבור וסנכרון ישיר של נועה AI לגיליון מלאי המוצרים (מילון_לוגיסטי):
+ * Spreadsheet ID: 1FsLseQrKbIj_AvlE6-dW4J12Gr88P3uaoFVBjEcUjsw
+ * Tab: מילון_לוגיסטי (gid=769309855 / מילון_לוגיסט)
+ *
+ * כולל כל 17 העמודות הרשמיות:
+ * 0.  מק״ט ראשי (SKU)
+ * 1.  שם מוצר רשמי (קומקס)
+ * 2.  קטגוריה לוגיסטית
+ * 3.  יחידת מידה
+ * 4.  סלנג ומילות מפתח לנרמול AI
+ * 5.  סיווג וחישוב פקדונות
+ * 6.  משקל יח' (ק"ג)
+ * 7.  מחסן מקור ברירת מחדל
+ * 8.  שיוך נהג ומשאית ברירת מחדל
+ * 9.  מחיר מחירון (₪)
+ * 10. אחוז הנחה (%)
+ * 11. מחיר נטו לפני מע״מ (₪)
+ * 12. מחסן מוצא
+ * 13. סיווג וחישוב פקדונות (משני)
+ * 14. mediaCode
+ * 15. imageUrl
+ * 16. videoUrl
  */
 
 export interface SheetLogisticsItem {
@@ -19,65 +35,125 @@ export interface SheetLogisticsItem {
   weightKg: number
   warehouse: string
   driver: string
+  listPrice?: number | null
+  discountPercent?: number | null
+  netPrice?: number | null
+  originWarehouse?: string
+  depositsSecondary?: string
+  mediaCode?: string
+  imageUrl?: string
+  videoUrl?: string
+  youtubeUrl?: string
+  techUrl?: string
+  technicalInfo?: string
   productImageColJ?: string
-  imageUrl?: string // עמודה K: תמונה (לינק ישיר כגון PostImage / Google Drive / URL)
-  youtubeUrl?: string // עמודה U או KATK / יוטיוב: קישור סרטון הדרכה יוטיוב
 }
 
-const SPREADSHEET_ID = "1VA9J6n9IYcooO_s2xOpnkvyDQWWQD3pfhh0cnenCkoA"
-const TAB_NAME = "מילון_לוגיסטי"
-const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzWpPnV9jxBt8qGDGkVjTWChG_9vQMN156D1VMdw2vDUKuPEkQR53_C56PIYgwHwONn/exec"
+export const LOGISTICS_SPREADSHEET_ID = "1FsLseQrKbIj_AvlE6-dW4J12Gr88P3uaoFVBjEcUjsw"
+export const LOGISTICS_TAB_GID = "769309855"
+export const LOGISTICS_TAB_NAMES = ["מילון_לוגיסטי", "מילון_לוגיסט"]
 
 let cachedDictionary: SheetLogisticsItem[] | null = null
 let lastFetchTime = 0
-const CACHE_TTL_MS = 60 * 1000 // דקה אחת של זיכרון מטמון כדי למנוע בקשות מיותרות אך לשמור על עדכניות
+const CACHE_TTL_MS = 60 * 1000 // מטמון חי של דקה אחת
 
 /**
- * מפרק שורת CSV תקנית תוך טיפול במירכאות כפולות ופסיקים פנימיים
+ * מפרק טקסט CSV מלא (RFC-4180) כולל תמיכה בתאי מירכאות מרובי שורות
  */
-function parseCsvLine(text: string): string[] {
-  const result: string[] = []
-  let cell = ""
+export function parseCsv(csvText: string): string[][] {
+  const rows: string[][] = []
+  let currentRow: string[] = []
+  let currentCell = ""
   let inQuotes = false
+
+  const text = csvText.replace(/^\uFEFF/, "")
 
   for (let i = 0; i < text.length; i++) {
     const char = text[i]
 
     if (char === '"') {
       if (inQuotes && text[i + 1] === '"') {
-        cell += '"'
-        i++ // מדלג על המירכאה המוברחת
+        currentCell += '"'
+        i++
       } else {
         inQuotes = !inQuotes
       }
     } else if (char === "," && !inQuotes) {
-      result.push(cell.trim())
-      cell = ""
+      currentRow.push(currentCell.trim())
+      currentCell = ""
+    } else if ((char === "\n" || char === "\r") && !inQuotes) {
+      if (char === "\r" && text[i + 1] === "\n") {
+        i++
+      }
+      currentRow.push(currentCell.trim())
+      if (currentRow.some((c) => c !== "")) {
+        rows.push(currentRow)
+      }
+      currentRow = []
+      currentCell = ""
     } else {
-      cell += char
+      currentCell += char
     }
   }
-  result.push(cell.trim())
-  return result
+
+  if (currentCell.length > 0 || currentRow.length > 0) {
+    currentRow.push(currentCell.trim())
+    if (currentRow.some((c) => c !== "")) {
+      rows.push(currentRow)
+    }
+  }
+
+  return rows
+}
+
+function cleanCell(value?: string): string {
+  if (!value) return ""
+  return value.replace(/^"+|"+$/g, "").trim()
+}
+
+function normalizeHeaderText(header?: string): string {
+  return cleanCell(header)
+    .toLowerCase()
+    .replace(/["״׳'`]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+}
+
+function parseNumericCell(value?: string): number | null {
+  const cleaned = cleanCell(value)
+    .replace(/[₪%,\s]/g, "")
+    .trim()
+  if (!cleaned) return null
+  const num = Number(cleaned)
+  return Number.isFinite(num) ? num : null
 }
 
 /**
- * מנקה ומנרמל קישור תמונה (תמיכה ב-PostImage, Google Drive, קישורים ישירים)
+ * מנקה ומנרמל קישור תמונה (Google Drive / Thumbnail / ImgBB / CDN)
  */
 export function normalizeProductImageUrl(url?: string): string | undefined {
-  if (!url) return undefined
-  const trimmed = url.trim()
+  const trimmed = cleanCell(url)
   if (!trimmed || trimmed.toLowerCase() === "null" || trimmed.toLowerCase() === "undefined") {
     return undefined
   }
 
-  // בדיקת תקינות URL
   if (trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.startsWith("/")) {
-    // אם זה קישור Google Drive לצפייה, נמיר אותו לצפייה ישירה בתמונה
-    const gDriveMatch = trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/)
-    if (gDriveMatch && gDriveMatch[1]) {
-      return `https://drive.google.com/uc?export=view&id=${gDriveMatch[1]}`
+    // אם כבר קיים קישור thumbnail רשמי של Drive, נשאיר אותו כפי שהוא
+    if (trimmed.includes("drive.google.com/thumbnail")) {
+      return trimmed
     }
+
+    // אם זה קישור לצפייה בקובץ Drive, נמיר ל-thumbnail אמין
+    const gDriveFileMatch = trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i)
+    if (gDriveFileMatch && gDriveFileMatch[1]) {
+      return `https://drive.google.com/thumbnail?id=${gDriveFileMatch[1]}&sz=w800`
+    }
+
+    const gDriveOpenMatch = trimmed.match(/drive\.google\.com\/(?:open|uc)\?(?:.*&)?id=([a-zA-Z0-9_-]+)/i)
+    if (gDriveOpenMatch && gDriveOpenMatch[1] && !trimmed.includes("export=view")) {
+      return `https://drive.google.com/thumbnail?id=${gDriveOpenMatch[1]}&sz=w800`
+    }
+
     return trimmed
   }
 
@@ -85,139 +161,430 @@ export function normalizeProductImageUrl(url?: string): string | undefined {
 }
 
 /**
- * שולף ומעדכן את המילון הלוגיסטי מגיליון Google Sheets של נועה
+ * מנקה ומנרמל קישור סרטון (YouTube / Google Drive / MP4 / WebM)
  */
-export async function fetchSheetLogisticsDictionary(forceRefresh = false): Promise<SheetLogisticsItem[]> {
-  const now = Date.now()
-  if (!forceRefresh && cachedDictionary && now - lastFetchTime < CACHE_TTL_MS) {
-    return cachedDictionary
+export function normalizeProductVideoUrl(url?: string): string | undefined {
+  const trimmed = cleanCell(url)
+  if (!trimmed || trimmed.toLowerCase() === "null" || trimmed.toLowerCase() === "undefined") {
+    return undefined
   }
 
-  try {
-    const exportUrl = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(TAB_NAME)}`
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 7000)
+  if (trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.startsWith("/")) {
+    return trimmed
+  }
 
-    const response = await fetch(exportUrl, {
-      signal: controller.signal,
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Noa-AI-Logistics/1.0",
-      },
-      next: { revalidate: 60 },
-    })
-    clearTimeout(timeout)
+  return undefined
+}
 
-    if (!response.ok) {
-      console.warn(`[SheetDictionary] Failed fetching CSV: ${response.status} ${response.statusText}`)
-      return cachedDictionary || []
-    }
+export function isYouTubeUrl(url?: string): boolean {
+  if (!url) return false
+  return /youtube\.com|youtu\.be/i.test(url)
+}
 
-    const csvData = await response.text()
-    const lines = csvData.split(/\r?\n/)
-    if (lines.length < 2) {
-      return cachedDictionary || []
-    }
+function isLogisticsDictionaryHeader(headerRow: string[]): boolean {
+  const normalized = headerRow.map(normalizeHeaderText)
+  const hasSku = normalized.some((h) => h.includes("מקט") || h.includes("sku"))
+  const hasName = normalized.some((h) => h.includes("שם מוצר") || h.includes("קומקס"))
+  const hasMediaOrCategory = normalized.some(
+    (h) => h.includes("imageurl") || h.includes("mediacode") || h.includes("קטגוריה לוגיסטית")
+  )
+  return hasSku && (hasName || hasMediaOrCategory)
+}
 
-    const items: SheetLogisticsItem[] = []
+interface ColumnMap {
+  sku: number
+  name: number
+  category: number
+  unit: number
+  keywords: number
+  deposits: number
+  weightKg: number
+  warehouse: number
+  driver: number
+  listPrice: number
+  discountPercent: number
+  netPrice: number
+  originWarehouse: number
+  depositsSecondary: number
+  mediaCode: number
+  imageUrl: number
+  videoUrl: number
+}
 
-    // בדיקת כותרות לאיתור עמודת יוטיוב / וידאו / Column U דינמית
-    const headerCols = parseCsvLine(lines[0]).map((h) => h.replace(/^"+|"+$/g, "").trim().toLowerCase())
-    let youtubeColIndex = headerCols.findIndex(
-      (h) =>
-        h.includes("יוטיוב") ||
-        h.includes("youtube") ||
-        h.includes("סרטון") ||
-        h.includes("וידאו") ||
-        h.includes("הדרכה") ||
-        h.includes("katk") ||
-        h === "u"
-    )
-    if (youtubeColIndex === -1 && headerCols.length > 20) {
-      youtubeColIndex = 20 // עמודה U היא אינדקס 20 (A=0 ... U=20)
-    }
+function buildColumnMap(headerRow: string[]): ColumnMap {
+  const normalized = headerRow.map(normalizeHeaderText)
 
-    // דילוג על שורת הכותרת
-    for (let i = 1; i < lines.length; i++) {
-      const line = lines[i]
-      if (!line.trim()) continue
+  const findIdx = (predicate: (h: string, i: number) => boolean, fallback: number): number => {
+    const idx = normalized.findIndex(predicate)
+    return idx !== -1 ? idx : fallback
+  }
 
-      const cols = parseCsvLine(line)
-      const sku = (cols[0] || "").replace(/^"+|"+$/g, "").trim()
-      if (!sku) continue
+  const depositsPrimaryIdx = findIdx((h) => h.includes("פקדונות"), 5)
+  const depositsSecondaryIdx = normalized.findIndex(
+    (h, i) => i > depositsPrimaryIdx && h.includes("פקדונות")
+  )
 
-      const name = (cols[1] || "").replace(/^"+|"+$/g, "").trim()
-      const category = (cols[2] || "").replace(/^"+|"+$/g, "").trim()
-      const unit = (cols[3] || "").replace(/^"+|"+$/g, "").trim()
-      const keywords = (cols[4] || "").replace(/^"+|"+$/g, "").trim()
-      const deposits = (cols[5] || "").replace(/^"+|"+$/g, "").trim()
-      const weightKg = parseFloat(cols[6]) || 0
-      const warehouse = (cols[7] || "").replace(/^"+|"+$/g, "").trim()
-      const driver = (cols[8] || "").replace(/^"+|"+$/g, "").trim()
-      const colJ = (cols[9] || "").replace(/^"+|"+$/g, "").trim()
-      const colK = (cols[10] || "").replace(/^"+|"+$/g, "").trim()
-      const colU = (cols[20] || "").replace(/^"+|"+$/g, "").trim()
-      const dynamicColYt = youtubeColIndex !== -1 ? (cols[youtubeColIndex] || "").replace(/^"+|"+$/g, "").trim() : ""
-
-      // איתור קישור יוטיוב מתוך עמודה U, עמודת KATK, או סריקה של כל תא בשורה
-      let rawYoutube: string | undefined = undefined
-      if (colU.includes("youtube.com") || colU.includes("youtu.be")) {
-        rawYoutube = colU
-      } else if (dynamicColYt.includes("youtube.com") || dynamicColYt.includes("youtu.be")) {
-        rawYoutube = dynamicColYt
-      } else if (colK.includes("youtube.com") || colK.includes("youtu.be")) {
-        rawYoutube = colK
-      } else {
-        // סריקה עמידה של כל התאים לאיתור קישור יוטיוב
-        for (const cell of cols) {
-          const trimmed = cell.replace(/^"+|"+$/g, "").trim()
-          if (trimmed.includes("youtube.com/watch") || trimmed.includes("youtu.be/")) {
-            rawYoutube = trimmed
-            break
-          }
-        }
-      }
-
-      // גיבוי למוצר 112260 (לוח גבס ירוק עמיד לחות 260) - סרטון הדרכה רשמי
-      if (!rawYoutube && (sku === "112260" || name.includes("גבס ירוק 260"))) {
-        rawYoutube = "https://www.youtube.com/watch?v=6B0Ih74mpkk"
-      }
-
-      // עמודה K היא העמודה הראשית של "תמונה", עם גיבוי מעמודה J אם יש בה לינק (וודא שאינו יוטיוב)
-      let rawImage = ""
-      if (!colK.includes("youtube.com") && !colK.includes("youtu.be") && (colK.startsWith("http") || colK.startsWith("/"))) {
-        rawImage = colK
-      } else if (!colJ.includes("youtube.com") && !colJ.includes("youtu.be") && (colJ.startsWith("http") || colJ.startsWith("/"))) {
-        rawImage = colJ
-      }
-      const imageUrl = normalizeProductImageUrl(rawImage)
-
-      items.push({
-        sku,
-        name,
-        category,
-        unit,
-        keywords,
-        deposits,
-        weightKg,
-        warehouse,
-        driver,
-        productImageColJ: colJ,
-        imageUrl,
-        youtubeUrl: rawYoutube,
-      })
-    }
-
-    cachedDictionary = items
-    lastFetchTime = now
-    return items
-  } catch (err) {
-    console.error("[SheetDictionary] Error fetching sheet dictionary:", err)
-    return cachedDictionary || []
+  return {
+    sku: findIdx((h) => h.includes("מקט ראשי") || h.includes("sku") || h.includes("מקט"), 0),
+    name: findIdx((h) => h.includes("שם מוצר"), 1),
+    category: findIdx((h) => h.includes("קטגוריה"), 2),
+    unit: findIdx((h) => h.includes("יחידת מידה"), 3),
+    keywords: findIdx((h) => h.includes("סלנג") || h.includes("מילות מפתח"), 4),
+    deposits: depositsPrimaryIdx,
+    weightKg: findIdx((h) => h.includes("משקל"), 6),
+    warehouse: findIdx((h) => h.includes("מחסן מקור") || h.includes("ברירת מחדל"), 7),
+    driver: findIdx((h) => h.includes("נהג") || h.includes("משאית"), 8),
+    listPrice: findIdx((h) => h.includes("מחירון"), 9),
+    discountPercent: findIdx((h) => h.includes("הנחה"), 10),
+    netPrice: findIdx((h) => h.includes("מחיר נטו") || h.includes("לפני מעמ"), 11),
+    originWarehouse: findIdx((h) => h === "מחסן מוצא" || (h.includes("מחסן מוצא") && !h.includes("ברירת")), 12),
+    depositsSecondary: depositsSecondaryIdx !== -1 ? depositsSecondaryIdx : 13,
+    mediaCode: findIdx((h) => h === "mediacode" || h.includes("mediacode"), 14),
+    imageUrl: findIdx((h) => h === "imageurl" || h === "תמונה" || h.includes("imageurl"), 15),
+    videoUrl: findIdx(
+      (h) => h === "videourl" || h.includes("videourl") || h.includes("יוטיוב") || h.includes("סרטון"),
+      16
+    ),
   }
 }
 
 /**
- * חיפוש פריט במילון הלוגיסטי לפי מק"ט או מילות מפתח
+ * מפרק מטריצת שורות (מ-CSV או Google Sheets API v4) לרשימת מוצרים מובנית
+ */
+export function parseSheetRowsToItems(rows: string[][]): SheetLogisticsItem[] {
+  if (!rows || rows.length < 2) return []
+
+  const colsMap = buildColumnMap(rows[0])
+  const items: SheetLogisticsItem[] = []
+
+  for (let i = 1; i < rows.length; i++) {
+    const row = rows[i]
+    if (!row || row.length === 0) continue
+
+    const sku = cleanCell(row[colsMap.sku])
+    if (!sku) continue
+
+    const name = cleanCell(row[colsMap.name])
+    const category = cleanCell(row[colsMap.category])
+    const unit = cleanCell(row[colsMap.unit])
+    const keywords = cleanCell(row[colsMap.keywords])
+    const deposits = cleanCell(row[colsMap.deposits])
+    const weightKg = parseNumericCell(row[colsMap.weightKg]) ?? 0
+    const warehouse = cleanCell(row[colsMap.warehouse])
+    const driver = cleanCell(row[colsMap.driver])
+
+    const listPrice = parseNumericCell(row[colsMap.listPrice])
+    const discountPercent = parseNumericCell(row[colsMap.discountPercent])
+    const netPrice = parseNumericCell(row[colsMap.netPrice])
+    const originWarehouse = cleanCell(row[colsMap.originWarehouse])
+    const depositsSecondary = cleanCell(row[colsMap.depositsSecondary])
+    const mediaCode = cleanCell(row[colsMap.mediaCode])
+
+    const rawImageUrl = cleanCell(row[colsMap.imageUrl])
+    const rawVideoUrl = cleanCell(row[colsMap.videoUrl])
+
+    let techUrl: string | undefined
+    let technicalInfo: string | undefined
+    let embeddedYoutubeInKeywords: string | undefined
+
+    if (keywords) {
+      const techMatch = keywords.match(/מידע טכני:\s*([\s\S]+)/i)
+      if (techMatch?.[1]) {
+        technicalInfo = techMatch[1].trim()
+      }
+
+      const urlMatches = keywords.match(/https?:\/\/[^\s)>"']+/gi) || []
+      for (const rawUrl of urlMatches) {
+        const cleanUrl = rawUrl.replace(/[.,;)]+$/, "")
+        if (isYouTubeUrl(cleanUrl)) {
+          if (!embeddedYoutubeInKeywords) embeddedYoutubeInKeywords = cleanUrl
+        } else if (!techUrl) {
+          techUrl = cleanUrl
+        }
+      }
+    }
+
+    const imageUrl = !isYouTubeUrl(rawImageUrl) ? normalizeProductImageUrl(rawImageUrl) : undefined
+    let videoUrl = normalizeProductVideoUrl(rawVideoUrl)
+
+    if (!videoUrl && isYouTubeUrl(rawImageUrl)) {
+      videoUrl = normalizeProductVideoUrl(rawImageUrl)
+    }
+    if (!videoUrl && embeddedYoutubeInKeywords) {
+      videoUrl = embeddedYoutubeInKeywords
+    }
+
+    let youtubeUrl = isYouTubeUrl(videoUrl) ? videoUrl : embeddedYoutubeInKeywords
+
+    if (!youtubeUrl && (sku === "112260" || name.includes("גבס ירוק 260"))) {
+      youtubeUrl = "https://www.youtube.com/watch?v=6B0Ih74mpkk"
+      if (!videoUrl) videoUrl = youtubeUrl
+    }
+
+    items.push({
+      sku,
+      name,
+      category,
+      unit,
+      keywords,
+      deposits,
+      weightKg,
+      warehouse,
+      driver,
+      listPrice,
+      discountPercent,
+      netPrice,
+      originWarehouse: originWarehouse || undefined,
+      depositsSecondary: depositsSecondary || undefined,
+      mediaCode: mediaCode || undefined,
+      imageUrl,
+      videoUrl,
+      youtubeUrl,
+      techUrl,
+      technicalInfo,
+    })
+  }
+
+  return items
+}
+
+/**
+ * שולף ומעדכן את המילון הלוגיסטי מגיליון מלאי המוצרים
+ */
+export async function fetchSheetLogisticsDictionary(forceRefresh = false): Promise<SheetLogisticsItem[]> {
+  const now = Date.now()
+  if (!forceRefresh && cachedDictionary && cachedDictionary.length > 0 && now - lastFetchTime < CACHE_TTL_MS) {
+    return cachedDictionary
+  }
+
+  const candidateUrls = [
+    `https://docs.google.com/spreadsheets/d/${LOGISTICS_SPREADSHEET_ID}/gviz/tq?tqx=out:csv&gid=${LOGISTICS_TAB_GID}`,
+    `https://docs.google.com/spreadsheets/d/${LOGISTICS_SPREADSHEET_ID}/export?format=csv&gid=${LOGISTICS_TAB_GID}`,
+    ...LOGISTICS_TAB_NAMES.map(
+      (name) =>
+        `https://docs.google.com/spreadsheets/d/${LOGISTICS_SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(
+          name
+        )}`
+    ),
+  ]
+
+  for (const exportUrl of candidateUrls) {
+    try {
+      const controller = new AbortController()
+      const timeout = setTimeout(() => controller.abort(), 9000)
+
+      const response = await fetch(exportUrl, {
+        signal: controller.signal,
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Noa-AI-Logistics/2.0",
+        },
+        cache: forceRefresh ? "no-store" : "default",
+      })
+      clearTimeout(timeout)
+
+      if (!response.ok) {
+        console.warn(`[SheetDictionary] HTTP ${response.status} from ${exportUrl}`)
+        continue
+      }
+
+      const csvData = await response.text()
+      if (!csvData || csvData.trim().startsWith("<!DOCTYPE") || csvData.trim().startsWith("<html")) {
+        continue
+      }
+
+      const rows = parseCsv(csvData)
+      if (rows.length < 2) continue
+
+      if (!isLogisticsDictionaryHeader(rows[0])) {
+        console.warn(`[SheetDictionary] Skipping unexpected tab header from ${exportUrl}:`, rows[0].slice(0, 5))
+        continue
+      }
+
+      const items = parseSheetRowsToItems(rows)
+      if (items.length > 0) {
+        cachedDictionary = items
+        lastFetchTime = now
+        return items
+      }
+    } catch (err) {
+      console.warn(`[SheetDictionary] Error fetching ${exportUrl}:`, err)
+    }
+  }
+
+  return cachedDictionary || []
+}
+
+export function clearSheetLogisticsCache(): void {
+  cachedDictionary = null
+  lastFetchTime = 0
+}
+
+/**
+ * ניקוד רלוונטיות מהיר לחיפוש פריטים בתוך 2,489 השורות של הגיליון
+ */
+export function scoreLogisticsItem(item: SheetLogisticsItem, normalizedQuery: string, tokens: string[]): number {
+  let score = 0
+  const skuLower = item.sku.toLowerCase()
+  const mediaCodeLower = (item.mediaCode || "").toLowerCase()
+  const nameLower = item.name.toLowerCase()
+  const categoryLower = item.category.toLowerCase()
+  const keywordsLower = item.keywords.toLowerCase()
+
+  if (skuLower === normalizedQuery || (mediaCodeLower && mediaCodeLower === normalizedQuery)) {
+    return 1000
+  }
+
+  // בדיקת מק"ט בתוך משפט (לדוגמה "מק"ט 10002")
+  if (skuLower.length >= 3 && normalizedQuery.includes(skuLower)) {
+    score += 500
+  }
+  if (mediaCodeLower && normalizedQuery.includes(mediaCodeLower)) {
+    score += 400
+  }
+  if (skuLower.startsWith(normalizedQuery)) {
+    score += 300
+  }
+
+  if (nameLower === normalizedQuery) {
+    score += 250
+  } else if (nameLower.includes(normalizedQuery)) {
+    score += 120
+  } else if (normalizedQuery.length >= 3 && normalizedQuery.includes(nameLower) && nameLower.length >= 3) {
+    score += 90
+  }
+
+  if (categoryLower.includes(normalizedQuery)) {
+    score += 45
+  }
+  if (keywordsLower.includes(normalizedQuery)) {
+    score += 65
+  }
+
+  if (tokens.length > 0) {
+    let matchedTokenCount = 0
+    for (const token of tokens) {
+      let tokenHit = false
+      if (skuLower === token) {
+        score += 200
+        tokenHit = true
+      } else if (skuLower.includes(token)) {
+        score += 80
+        tokenHit = true
+      }
+      if (nameLower.includes(token)) {
+        score += 35
+        tokenHit = true
+      }
+      if (keywordsLower.includes(token)) {
+        score += 20
+        tokenHit = true
+      }
+      if (categoryLower.includes(token)) {
+        score += 12
+        tokenHit = true
+      }
+      if (tokenHit) matchedTokenCount++
+    }
+    if (matchedTokenCount === tokens.length && tokens.length > 1) {
+      score += 80
+    }
+  }
+
+  return score
+}
+
+export interface SearchLogisticsOptions {
+  category?: string
+  hasPriceOnly?: boolean
+  hasVideoOnly?: boolean
+  hasImageOnly?: boolean
+  limit?: number
+  offset?: number
+  forceRefresh?: boolean
+}
+
+export interface SearchLogisticsResult {
+  items: SheetLogisticsItem[]
+  total: number
+  totalCatalogCount: number
+  categories: string[]
+}
+
+/**
+ * חיפוש, סינון ודיפדוף בכל מאגר המלאי מגיליון מילון_לוגיסטי
+ */
+export async function searchSheetLogistics(
+  query = "",
+  options: SearchLogisticsOptions = {}
+): Promise<SearchLogisticsResult> {
+  const dict = await fetchSheetLogisticsDictionary(options.forceRefresh ?? false)
+  const categoriesSet = new Set<string>()
+  for (const item of dict) {
+    if (item.category) categoriesSet.add(item.category)
+  }
+  const categories = Array.from(categoriesSet).sort((a, b) => a.localeCompare(b, "he"))
+
+  let filtered = dict
+
+  if (options.category && options.category !== "all") {
+    filtered = filtered.filter((item) => item.category === options.category)
+  }
+  if (options.hasPriceOnly) {
+    filtered = filtered.filter((item) => item.netPrice !== null && item.netPrice !== undefined || (item.listPrice !== null && item.listPrice !== undefined))
+  }
+  if (options.hasVideoOnly) {
+    filtered = filtered.filter((item) => Boolean(item.videoUrl || item.youtubeUrl))
+  }
+  if (options.hasImageOnly) {
+    filtered = filtered.filter((item) => Boolean(item.imageUrl))
+  }
+
+  const normalizedQuery = query
+    .trim()
+    .toLowerCase()
+    .replace(/["״׳]/g, "")
+
+  let ranked: SheetLogisticsItem[] = filtered
+
+  if (normalizedQuery) {
+    const tokens = normalizedQuery
+      .split(/[\s,;|/\\+\-()]+/)
+      .map((t) => t.trim())
+      .filter((t) => t.length >= 2 || /^\d+$/.test(t))
+
+    const scored: { item: SheetLogisticsItem; score: number }[] = []
+    for (const item of filtered) {
+      const score = scoreLogisticsItem(item, normalizedQuery, tokens)
+      if (score > 0) {
+        scored.push({ item, score })
+      }
+    }
+
+    scored.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score
+      const aHasNet = a.item.netPrice != null ? 1 : 0
+      const bHasNet = b.item.netPrice != null ? 1 : 0
+      if (bHasNet !== aHasNet) return bHasNet - aHasNet
+      return a.item.name.localeCompare(b.item.name, "he")
+    })
+
+    ranked = scored.map((s) => s.item)
+  }
+
+  const offset = Math.max(0, options.offset ?? 0)
+  const limit = Math.max(1, Math.min(200, options.limit ?? 30))
+  const paged = ranked.slice(offset, offset + limit)
+
+  return {
+    items: paged,
+    total: ranked.length,
+    totalCatalogCount: dict.length,
+    categories,
+  }
+}
+
+/**
+ * חיפוש פריט בודד במילון הלוגיסטי לפי מק"ט, mediaCode, שם או מילות מפתח
  */
 export async function findSheetProduct(query: string): Promise<SheetLogisticsItem | null> {
   const dict = await fetchSheetLogisticsDictionary()
@@ -225,30 +592,21 @@ export async function findSheetProduct(query: string): Promise<SheetLogisticsIte
 
   const clean = query.trim().toLowerCase()
 
-  // 1. התאמת מק"ט מדויקת
-  const bySku = dict.find((item) => item.sku.toLowerCase() === clean)
+  // 1. התאמת מק"ט או mediaCode מדויקת
+  const bySku = dict.find(
+    (item) =>
+      item.sku.toLowerCase() === clean ||
+      (item.mediaCode && item.mediaCode.toLowerCase() === clean)
+  )
   if (bySku) return bySku
 
-  // 2. מק"ט מוכל בטקסט
-  const bySkuIncluded = dict.find((item) => clean.includes(item.sku.toLowerCase()) && item.sku.length >= 4)
-  if (bySkuIncluded) return bySkuIncluded
-
-  // 3. שם מוצר מדויק או מוכל
-  const byName = dict.find((item) => item.name.toLowerCase().includes(clean) || clean.includes(item.name.toLowerCase()))
-  if (byName) return byName
-
-  // 4. מילות מפתח
-  const byKeywords = dict.find((item) => {
-    if (!item.keywords) return false
-    const words = item.keywords.toLowerCase().split(/[,|]+/).map((w) => w.trim()).filter(Boolean)
-    return words.some((w) => clean.includes(w) || w.includes(clean))
-  })
-
-  return byKeywords || null
+  // 2. חיפוש מדורג
+  const searchRes = await searchSheetLogistics(query, { limit: 1 })
+  return searchRes.items[0] || null
 }
 
 /**
- * שליפת כל הפריטים שיש להם קישור תמונה פעיל בעמודה K
+ * שליפת כל הפריטים שיש להם קישור תמונה פעיל בגיליון
  */
 export async function getSheetProductsWithImages(): Promise<SheetLogisticsItem[]> {
   const dict = await fetchSheetLogisticsDictionary()

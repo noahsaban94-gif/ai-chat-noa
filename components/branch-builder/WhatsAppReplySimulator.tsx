@@ -17,6 +17,8 @@ import {
   X,
   Code2,
   CheckCheck,
+  Eye,
+  Info,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -24,6 +26,8 @@ import { Textarea } from "@/components/ui/textarea"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { audioService } from "@/lib/audio-service"
+import { cn } from "@/lib/utils"
+import { ReadReceiptIndicator, type MessageStatus } from "@/components/chat/read-receipt-indicator"
 import type { WhatsAppBranchType, WhatsAppReplyResponse } from "@/app/api/whatsapp-reply/route"
 
 interface WhatsAppReplySimulatorProps {
@@ -75,32 +79,12 @@ export function WhatsAppReplySimulator({ isOpen, onClose, onFlyToBranch }: Whats
   const [generatedResult, setGeneratedResult] = useState<WhatsAppReplyResponse | null>(null)
   const [isCopied, setIsCopied] = useState(false)
   const [showPromptCode, setShowPromptCode] = useState(false)
-  const [isPushingLive, setIsPushingLive] = useState(false)
 
-  const handlePushLiveToChat = async () => {
-    if (!clientText.trim()) return
-    setIsPushingLive(true)
-    audioService.playClick()
-    try {
-      const res = await fetch("/api/whatsapp/incoming", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          phone: clientPhone || "054-8891234",
-          senderName: clientName || "לקוח וואטסאפ",
-          text: clientText,
-        }),
-      })
-      if (res.ok) {
-        audioService.playSuccess()
-        onClose()
-      }
-    } catch (e) {
-      console.error(e)
-    } finally {
-      setIsPushingLive(false)
-    }
-  }
+  // Read Receipt Lifecycle State
+  const [receiptStatus, setReceiptStatus] = useState<MessageStatus>("read")
+  const [sentTime, setSentTime] = useState<Date>(new Date())
+  const [deliveredTime, setDeliveredTime] = useState<Date | undefined>(undefined)
+  const [readTime, setReadTime] = useState<Date | undefined>(undefined)
 
   if (!isOpen) return null
 
@@ -134,6 +118,24 @@ export function WhatsAppReplySimulator({ isOpen, onClose, onFlyToBranch }: Whats
 
       const data: WhatsAppReplyResponse = await res.json()
       setGeneratedResult(data)
+
+      // Initialize Read Receipt Progression for this outgoing WhatsApp message
+      const now = new Date()
+      setSentTime(now)
+      setReceiptStatus("sent") // 1. Initial State: Single checkmark (Sent)
+
+      // 2. After 1000ms: Double grey checkmark (Delivered to client's WhatsApp)
+      setTimeout(() => {
+        setDeliveredTime(new Date())
+        setReceiptStatus("delivered")
+      }, 1000)
+
+      // 3. After 2600ms: Double vivid blue checkmark (Read / Viewed by client!)
+      setTimeout(() => {
+        setReadTime(new Date())
+        setReceiptStatus("read")
+        audioService.playMagicSpark()
+      }, 2600)
 
       // trigger companion flight on the canvas!
       if (onFlyToBranch && data.targetNodeId) {
@@ -259,7 +261,7 @@ export function WhatsAppReplySimulator({ isOpen, onClose, onFlyToBranch }: Whats
           </div>
 
           {/* Action Button */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <div className="flex items-center gap-2">
             <Button
               onClick={handleGenerate}
               disabled={isGenerating || !clientText.trim()}
@@ -279,21 +281,10 @@ export function WhatsAppReplySimulator({ isOpen, onClose, onFlyToBranch }: Whats
             </Button>
 
             <Button
-              onClick={handlePushLiveToChat}
-              disabled={isPushingLive || !clientText.trim()}
-              variant="outline"
-              className="h-10 px-3 rounded-xl border-emerald-500/40 bg-emerald-950/40 hover:bg-emerald-900/50 text-emerald-300 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
-              title="דחוף הודעה זו בזמן אמת לצ'אט — תופיע מיד בצד שמאל!"
-            >
-              <Send className="w-3.5 h-3.5" />
-              <span>דחוף לצ'אט חי (Push) ⚡</span>
-            </Button>
-
-            <Button
               variant="outline"
               size="icon"
               onClick={() => setShowPromptCode(!showPromptCode)}
-              className="w-10 h-10 rounded-xl border-stone-700 text-stone-400 hover:text-stone-100 hover:bg-stone-800 shrink-0"
+              className="w-10 h-10 rounded-xl border-stone-700 text-stone-400 hover:text-stone-100 hover:bg-stone-800"
               title="הצג פרומפט רשמי ל-Make.com / Webhook"
             >
               <Code2 className="w-4 h-4" />
@@ -357,23 +348,115 @@ export function WhatsAppReplySimulator({ isOpen, onClose, onFlyToBranch }: Whats
 
               {/* Realistic WhatsApp Chat Bubble Container */}
               <div
-                className="p-4 rounded-2xl bg-emerald-950/30 border border-emerald-500/30 shadow-inner relative"
+                className="p-4 rounded-2xl bg-emerald-950/30 border border-emerald-500/30 shadow-inner relative space-y-3"
                 style={{
                   backgroundImage: `radial-gradient(circle at 50% 50%, rgba(16, 185, 129, 0.05) 0%, transparent 80%)`,
                 }}
               >
                 {/* Simulated WhatsApp incoming message banner */}
-                <div className="mb-3 text-[11px] text-stone-400 bg-stone-900/80 p-2 rounded-xl border border-stone-800 flex items-center justify-between">
-                  <span>פנייה מאת: {clientName} ({clientPhone})</span>
+                <div className="text-[11px] text-stone-400 bg-stone-900/80 p-2.5 rounded-xl border border-stone-800 flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-emerald-400 font-semibold">פנייה נכנסת מאת:</span>
+                    <span className="text-stone-200 font-medium">{clientName}</span>
+                    <span className="text-stone-500 text-[10px]">({clientPhone})</span>
+                  </div>
                   <span className="text-stone-500">{new Date().toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" })}</span>
                 </div>
 
+                {/* Read Receipt Live Status Banner */}
+                <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-xl bg-stone-900/90 border border-stone-800 text-[11px]">
+                  <div className="flex items-center gap-2">
+                    <span className="text-stone-400 font-medium">אישור קריאה:</span>
+                    {receiptStatus === "read" ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/30 text-[#53bdeb] font-semibold animate-pulse">
+                        <Eye className="w-3 h-3 text-[#53bdeb]" />
+                        <span>נקרא על ידי {clientName} בוואטסאפ (וי כחול ✓✓)</span>
+                      </span>
+                    ) : receiptStatus === "delivered" ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-stone-800 border border-stone-700 text-stone-300 font-medium">
+                        <span>נמסר למכשיר הלקוח (וי כפול אפור ✓✓)</span>
+                      </span>
+                    ) : receiptStatus === "sent" ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-stone-800/80 border border-stone-700 text-stone-400">
+                        <span>נשלח לשרתי וואטסאפ (וי בודד ✓)</span>
+                      </span>
+                    ) : (
+                      <span className="text-stone-500">שולח...</span>
+                    )}
+                  </div>
+
+                  {/* Manual Status Simulation Switcher */}
+                  <div className="flex items-center gap-1 text-[10px]">
+                    <span className="text-stone-500 hidden sm:inline">בדוק סטטוס:</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReceiptStatus("sent")
+                        audioService.playClick()
+                      }}
+                      className={cn(
+                        "px-2 py-0.5 rounded-md cursor-pointer transition-colors border",
+                        receiptStatus === "sent"
+                          ? "bg-stone-700 text-white border-stone-600 font-semibold"
+                          : "bg-stone-950 text-stone-400 border-stone-800 hover:bg-stone-800",
+                      )}
+                      title="סימולציית נשלח (וי בודד)"
+                    >
+                      נשלח ✓
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeliveredTime(new Date())
+                        setReceiptStatus("delivered")
+                        audioService.playClick()
+                      }}
+                      className={cn(
+                        "px-2 py-0.5 rounded-md cursor-pointer transition-colors border",
+                        receiptStatus === "delivered"
+                          ? "bg-stone-700 text-white border-stone-600 font-semibold"
+                          : "bg-stone-950 text-stone-400 border-stone-800 hover:bg-stone-800",
+                      )}
+                      title="סימולציית נמסר (וי כפול אפור)"
+                    >
+                      נמסר ✓✓
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReadTime(new Date())
+                        setReceiptStatus("read")
+                        audioService.playMagicSpark()
+                      }}
+                      className={cn(
+                        "px-2 py-0.5 rounded-md cursor-pointer transition-colors border",
+                        receiptStatus === "read"
+                          ? "bg-sky-950 text-[#53bdeb] border-sky-600/50 font-bold shadow-xs"
+                          : "bg-stone-950 text-stone-400 border-stone-800 hover:bg-stone-800",
+                      )}
+                      title="סימולציית נקרא (וי כחול כפול)"
+                    >
+                      נקרא ✓✓
+                    </button>
+                  </div>
+                </div>
+
                 {/* WhatsApp Outgoing Message Bubble (Green) */}
-                <div className="bg-[#005c4b] text-white p-3.5 rounded-2xl rounded-tr-none shadow-md max-w-full text-sm leading-relaxed whitespace-pre-wrap select-text">
+                <div className="bg-[#005c4b] text-white p-3.5 rounded-2xl rounded-tr-none shadow-md max-w-full text-sm leading-relaxed whitespace-pre-wrap select-text relative">
                   {generatedResult.reply}
-                  <div className="mt-2 pt-1 flex items-center justify-end gap-1 text-[10px] text-emerald-200/70">
+                  <div className="mt-2 pt-1 flex items-center justify-end gap-1.5 text-[11px] text-emerald-200/80 border-t border-emerald-400/10">
                     <span>{new Date().toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" })}</span>
-                    <CheckCheck className="w-3.5 h-3.5 text-cyan-300" />
+                    <ReadReceiptIndicator
+                      theme="whatsapp"
+                      status={receiptStatus}
+                      createdAt={sentTime}
+                      deliveredAt={deliveredTime}
+                      readAt={readTime}
+                      recipientName={clientName}
+                      recipientPhone={clientPhone}
+                      size="sm"
+                      interactive={true}
+                    />
                   </div>
                 </div>
               </div>
