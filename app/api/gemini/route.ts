@@ -5,20 +5,21 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * שרשרת מודלי גיבוי מוגדרת לפי דרישות הארכיטקטורה:
- * gemini-1.5-pro -> gemini-1.5-flash -> gemini-1.5-flash-8b
- * בתוספת מודלי Flash פעילים לגיבוי עמיד
+ * שרשרת מודלי גיבוי מעודכנת (נובמבר 2026)
+ * סדר מומלץ: מהיר וזול → חזק יותר
+ * כולל מודלי Flash ו-Lite פעילים + Hydrogen כאופציה מתקדמת
  */
 const DEFAULT_FALLBACK_MODELS = [
-  "gemini-1.5-pro",
-  "gemini-1.5-flash",
-  "gemini-1.5-flash-8b",
-  "gemini-flash-lite-latest",
   "gemini-3.1-flash-lite",
+  "gemini-3.5-flash-lite",
+  "gemini-flash-lite-latest",
+  "gemini-3.6-flash",
+  "gemini-3.8-flash",
   "gemini-flash-latest",
+  "gemini-4-hydrogen",
 ];
 
-// מטמון למופעי לקוח SDK כדי למנוע אתחולים חוזרים מיותרים במופעי Serverless
+/** מטמון למופעי SDK – מונע אתחולים חוזרים ב-Serverless */
 const clientCache = new Map<string, GoogleGenAI>();
 
 function getGenAIClient(apiKey: string): GoogleGenAI {
@@ -38,9 +39,9 @@ function getGenAIClient(apiKey: string): GoogleGenAI {
 }
 
 /**
- * חילוץ וטיהור מפתחות ה-API ממשתנה הסביבה GEMINI_API_KEYS (עם תמיכה ב-GEMINI_API_KEY כגיבוי)
- * - חלוקה לפי פסיקים (Comma-separated)
- * - ניקוי רווחים וסינון ערכים ריקים
+ * חילוץ וטיהור מפתחות API מ-GEMINI_API_KEYS (או GEMINI_API_KEY כגיבוי)
+ * - חלוקה לפי פסיקים
+ * - ניקוי רווחים + סינון ריקים
  * - הסרת כפילויות
  */
 function getApiKeys(): string[] {
@@ -51,6 +52,26 @@ function getApiKeys(): string[] {
     .filter((k) => k.length > 0);
 
   return Array.from(new Set(parsedKeys));
+}
+
+/** זיהוי שגיאות חיוב / מכסה / עומס שדורשות מעבר למפתח או מודל הבא */
+function isRetryableApiError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  const lower = msg.toLowerCase();
+
+  return (
+    msg.includes("402") ||
+    msg.includes("429") ||
+    msg.includes("503") ||
+    msg.includes("RESOURCE_EXHAUSTED") ||
+    msg.includes("UNAVAILABLE") ||
+    lower.includes("credits are depleted") ||
+    lower.includes("prepayment") ||
+    lower.includes("quota") ||
+    lower.includes("rate limit") ||
+    lower.includes("billing") ||
+    lower.includes("resource has been exhausted")
+  );
 }
 
 interface GenerateRequestBody {
@@ -69,11 +90,12 @@ interface GenerateRequestBody {
 
 /**
  * POST /api/gemini
- * Endpoint מנוהל לביצוע קריאות ל-Google Gemini API תוך רוטציה חכמה בין מפתחות ומודלים
+ * Endpoint מנוהל לביצוע קריאות ל-Google Gemini API
+ * עם רוטציה חכמה בין מפתחות ומודלים (Smart Failover)
  */
 export async function POST(req: NextRequest) {
   try {
-    // 1. מקור הנתונים ובדיקת תקינות מפתחות הסביבה
+    // 1. בדיקת מפתחות סביבה
     const apiKeys = getApiKeys();
     if (apiKeys.length === 0) {
       return NextResponse.json(
@@ -85,7 +107,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. פירסור ואימות קלט הבקשה
+    // 2. פירסור ואימות קלט
     let body: GenerateRequestBody;
     try {
       body = await req.json();
@@ -96,7 +118,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { prompt, model: requestedModel, systemInstruction, generationConfig } = body;
+    const {
+      prompt,
+      model: requestedModel,
+      systemInstruction,
+      generationConfig,
+    } = body;
 
     if (!prompt || typeof prompt !== "string" || !prompt.trim()) {
       return NextResponse.json(
@@ -105,19 +132,20 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 3. בניית שרשרת מודלים (המודל המבוקש ראשון, ואחריו שרשרת הגיבוי ללא כפילויות)
+    // 3. בניית שרשרת מודלים (המודל המבוקש ראשון + גיבויים ללא כפילויות)
     const primaryModel =
       requestedModel && typeof requestedModel === "string" && requestedModel.trim()
         ? requestedModel.trim()
-        : "gemini-1.5-flash";
+        : "gemini-3.1-flash-lite";
 
     const modelsToTry = [
       primaryModel,
       ...DEFAULT_FALLBACK_MODELS.filter((m) => m !== primaryModel),
     ];
 
-    // 4. בניית קונפיגורציית הבקשה ל-Gemini API
+    // 4. בניית קונפיגורציה
     const config: Record<string, unknown> = {};
+
     if (
       systemInstruction &&
       typeof systemInstruction === "string" &&
@@ -144,8 +172,8 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 5. אלגוריתם רוטציה חכמה דו-שלבי (Smart Failover):
-    // שכבה א' - נקודת פתיחה אקראית לחלוקת עומס בין Serverless instances
+    // 5. אלגוריתם רוטציה חכמה דו-שלבי
+    // שכבה א' – נקודת פתיחה אקראית לחלוקת עומס
     const randomStartKeyIndex = Math.floor(Math.random() * apiKeys.length);
 
     let totalAttempts = 0;
@@ -156,9 +184,9 @@ export async function POST(req: NextRequest) {
       error: string;
     }> = [];
 
-    // שכבה ב' - רוטציית מודלים (Model Fallback):
+    // שכבה ב' – רוטציית מודלים
     for (const currentModel of modelsToTry) {
-      // שכבה א' - רוטציית מפתחות (Key Rotation):
+      // שכבה א' – רוטציית מפתחות
       for (let i = 0; i < apiKeys.length; i++) {
         const keyIndex = (randomStartKeyIndex + i) % apiKeys.length;
         const currentKey = apiKeys[keyIndex];
@@ -175,7 +203,7 @@ export async function POST(req: NextRequest) {
 
           const responseText = response.text ?? "";
 
-          // הצלחה - החזרת תוכן התשובה, המודל, אינדקס המפתח ומספר הניסיונות
+          // הצלחה
           return NextResponse.json(
             {
               text: responseText,
@@ -187,28 +215,51 @@ export async function POST(req: NextRequest) {
           );
         } catch (err: unknown) {
           const errMsg = err instanceof Error ? err.message : String(err);
+
           errorLog.push({
             attempt: totalAttempts,
             model: currentModel,
             keyIndex,
-            error: errMsg.slice(0, 250),
+            error: errMsg.slice(0, 300),
           });
 
-          // שגיאת מכסה (429/RESOURCE_EXHAUSTED) או עומס (503) -> מעבר מיידי למפתח הבא ברשימה
+          // שגיאת חיוב / מכסה / עומס → מעבר מיידי למפתח הבא
+          if (isRetryableApiError(err)) {
+            console.warn(
+              `[gemini] key#${keyIndex} model=${currentModel} retryable error → next key`,
+              errMsg.slice(0, 120)
+            );
+            continue;
+          }
+
+          // שגיאה אחרת (למשל מודל לא קיים) → נסה מפתח הבא בכל זאת, ואז מודל הבא
+          console.warn(
+            `[gemini] key#${keyIndex} model=${currentModel} non-retryable:`,
+            errMsg.slice(0, 120)
+          );
           continue;
         }
       }
-      // אם כל המפתחות ברשימה נכשלו על currentModel -> מעבר למודל הבא בשרשרת
+      // כל המפתחות נכשלו על המודל הנוכחי → מודל הבא
     }
 
-    // 6. כישלון מוחלט (כל המפתחות וכל המודלים מוצו) -> החזרת סטטוס 429 עם פירוט תמציתי
+    // 6. כישלון מוחלט
+    const hasBillingError = errorLog.some(
+      (e) =>
+        e.error.includes("402") ||
+        e.error.toLowerCase().includes("credits are depleted") ||
+        e.error.toLowerCase().includes("prepayment")
+    );
+
     return NextResponse.json(
       {
-        error: "All Gemini API keys and fallback models exhausted.",
+        error: hasBillingError
+          ? "All Gemini API keys have depleted prepayment credits. Please top up at https://ai.studio/projects"
+          : "All Gemini API keys and fallback models exhausted.",
         attempts: totalAttempts,
-        details: errorLog.slice(0, 10),
+        details: errorLog.slice(0, 12),
       },
-      { status: 429 }
+      { status: hasBillingError ? 402 : 429 }
     );
   } catch (fatalError: unknown) {
     const fatalMsg =
