@@ -1,11 +1,11 @@
 "use client"
 
 import { useState, useEffect, useCallback, useRef } from "react"
-import { RotateCcw, Trash2, Sparkles, Database, ShieldCheck, ShieldAlert, Lock, CheckCircle2, Volume2, VolumeX, Boxes, MessageSquare } from "lucide-react"
+import { RotateCcw, Trash2, Sparkles, ShieldAlert, CheckCircle2, Volume2, VolumeX, Boxes, MessageSquare, MoreVertical, GitBranch, ShieldCheck } from "lucide-react"
 import { MessageList } from "./message-list"
 import { Composer, type AIModel } from "./composer"
 import { Button } from "@/components/ui/button"
-import { VideoBackground } from "./video-background"
+import { VideoBackground, VideoBackgroundSettingsButton } from "./video-background"
 import { PWAInstallButton } from "@/components/pwa/pwa-install-button"
 import { OfflineIndicator } from "@/components/pwa/offline-indicator"
 import { DeviceAuthModal } from "./device-auth-modal"
@@ -15,6 +15,13 @@ import { WhatsAppReplySimulator } from "@/components/branch-builder/WhatsAppRepl
 import { ProductInventoryModal } from "./product-inventory-modal"
 import { useSpeech } from "@/hooks/use-speech"
 import { cn } from "@/lib/utils"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import {
   getOrCreateDeviceId,
   getCurrentDeviceSession,
@@ -576,216 +583,227 @@ export function ChatShell() {
 
   return (
     <div
-      className="relative h-dvh bg-stone-50 overflow-hidden"
-      style={{
-        boxShadow:
-          "rgba(14, 63, 126, 0.04) 0px 0px 0px 1px, rgba(42, 51, 69, 0.04) 0px 1px 1px -0.5px, rgba(42, 51, 70, 0.04) 0px 3px 3px -1.5px, rgba(42, 51, 70, 0.04) 0px 6px 6px -3px, rgba(14, 63, 126, 0.04) 0px 12px 12px -6px, rgba(14, 63, 126, 0.04) 0px 24px 24px -12px",
-      }}
+      className="relative h-dvh w-full max-w-[100vw] overflow-hidden flex flex-col bg-stone-50"
+      dir="rtl"
     >
-      {/* Semi-transparent Thinking Video Background & Controls */}
+      {/* Ambient Video Background Layer */}
       <VideoBackground isStreaming={isStreaming} />
 
-      {/* Top Header Bar */}
+      {/* Compact Mobile-First Top App Bar (<= 56px + safe area top) */}
       <header
         id="chat-header-bar"
-        className="absolute top-2.5 sm:top-3 left-3 right-3 sm:left-4 sm:right-4 z-20 flex items-center justify-between gap-2 pointer-events-none"
-        dir="rtl"
+        className="relative z-20 shrink-0 w-full border-b border-stone-200/80 bg-white/92 backdrop-blur-md pt-[env(safe-area-inset-top)]"
       >
-        <div
-          className="flex items-center gap-2 pointer-events-auto bg-white/90 backdrop-blur-md px-3 py-1.5 rounded-full border border-stone-200/80 shadow-xs max-w-[65%] sm:max-w-none"
-        >
-          <img
-            src="/assets/noa-profile.png"
-            alt="נועה AI - ח. סבן"
-            className="w-6 h-6 rounded-full object-cover object-top border border-blue-600 shadow-2xs shrink-0"
-            referrerPolicy="no-referrer"
-          />
-          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-          <span className="text-xs font-bold text-stone-800 shrink-0">נועה AI</span>
-          <span className="text-red-500 text-xs shrink-0">❤️</span>
-          <span className="text-stone-300 text-xs hidden sm:inline">|</span>
-          <span className="text-xs font-medium text-stone-600 hidden md:inline truncate">ח. סבן (1994) בע״מ</span>
-          <span className="text-stone-300 text-xs hidden sm:inline">|</span>
-          <span className="text-xs font-semibold text-emerald-800 truncate">
-            {currentSession ? currentSession.name : "ראמי מסארוה"}
-          </span>
+        <div className="max-w-5xl mx-auto h-14 px-3 sm:px-5 flex items-center justify-between gap-2">
+          {/* Brand Lockup (1 clean horizontal row, zero pill clutter) */}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src="/assets/noa-profile.png"
+              alt="נועה — מדריכת הדלפק החכמה | ח. סבן"
+              className="w-9 h-9 rounded-full object-cover object-top border border-stone-200 shadow-2xs shrink-0"
+              referrerPolicy="no-referrer"
+            />
+            <div className="min-w-0 leading-tight">
+              <div className="flex items-center gap-1.5">
+                <span className="text-sm sm:text-[15px] font-bold text-stone-900 truncate">
+                  נועה · מדריכת הדלפק
+                </span>
+              </div>
+              <p className="text-[11px] text-stone-500 truncate">
+                ח. סבן חומרי בניין · {currentSession ? currentSession.name : "ראמי מסארוה"}
+              </p>
+            </div>
+          </div>
 
-          {/* Hidden technical badges */}
-          <span
-            className="hidden"
-            title={currentSession ? `מכשיר נעול ומאובטח: ${currentSession.name} (${currentSession.role})` : "נעילת מכשיר אקטיבית"}
-          >
-            <Lock className="w-2.5 h-2.5 text-emerald-600" />
-            <span className="truncate max-w-[85px]">{currentSession ? currentSession.role : "מנהל תפעול"}</span>
-          </span>
+          {/* Actions Toolbar */}
+          <div id="chat-header-actions" className="flex items-center gap-1.5 shrink-0">
+            <PWAInstallButton />
 
-          {isFirestoreConnected && (
-            <span
-              id="firestore-status-badge"
-              className="hidden"
-              title="מסונכרן בזמן אמת ל-Cloud Firestore"
+            {/* Quick Inventory Button (Visible on all viewports, 44px touch target on mobile) */}
+            <Button
+              id="product-inventory-toggle-button"
+              onClick={() => setIsInventoryOpen(true)}
+              variant="ghost"
+              size="sm"
+              className="min-h-[44px] min-w-[44px] md:min-h-[36px] md:min-w-0 px-2.5 md:px-3 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200/80 font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              title="מאגר מלאי מוצרים (מילון_לוגיסטי)"
+              aria-label="מאגר מלאי מוצרים"
             >
-              <Database className="w-2.5 h-2.5 text-emerald-600" />
-              <span>ענן מסונכרן</span>
-            </span>
-          )}
-        </div>
+              <Boxes className="w-4 h-4 text-sky-700 shrink-0" />
+              <span className="hidden md:inline">מאגר מלאי</span>
+            </Button>
 
-        {/* Redesigned Button Row Toolbar */}
-        <div
-          id="chat-header-actions"
-          className="flex items-center gap-1.5 pointer-events-auto shrink-0 bg-white/90 backdrop-blur-md p-1 rounded-full border border-stone-200/80 shadow-xs"
-        >
-          {/* Hidden dev/admin buttons kept for DOM references but hidden from chat room */}
-          <Button
-            id="device-security-button"
-            onClick={() => setIsAuthModalOpen(true)}
-            variant="outline"
-            size="sm"
-            className="hidden"
-            aria-label="בקרת נעילת מכשיר והרשאות צוות"
-          >
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-            <span>נעילת מכשיר</span>
-          </Button>
+            {/* Desktop Secondary Actions */}
+            <div className="hidden md:flex items-center gap-1.5">
+              <Button
+                id="whatsapp-simulator-toggle-button"
+                onClick={() => setIsWhatsAppSimulatorOpen(true)}
+                variant="ghost"
+                size="sm"
+                className="min-h-[36px] px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200/80 font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                title="סימולטור מענה וואטסאפ ללקוחות"
+                aria-label="מענה וואטסאפ ללקוחות"
+              >
+                <MessageSquare className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>וואטסאפ</span>
+              </Button>
 
-          <Button
-            id="seed-firestore-button"
-            onClick={handleSeedConversation}
-            disabled={isSeeding}
-            variant="outline"
-            size="sm"
-            className="hidden"
-            aria-label="הזרק נתוני שיחה ורענן הקשר ב-Cloud Firestore"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-            <span>{isSeeding ? "מזריק..." : "הזרק הקשר"}</span>
-          </Button>
+              <Button
+                id="branch-builder-toggle-button"
+                onClick={() => setActiveView("branch_builder")}
+                variant="ghost"
+                size="sm"
+                className="min-h-[36px] px-3 rounded-xl bg-stone-100 hover:bg-stone-200/80 text-stone-800 border border-stone-200/80 font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                title="בונה הענפים הלוגיסטי"
+                aria-label="בונה ענפים"
+              >
+                <GitBranch className="w-4 h-4 text-purple-700 shrink-0" />
+                <span>בונה ענפים</span>
+              </Button>
 
-          <PWAInstallButton />
+              <Button
+                id="voice-auto-speak-toggle"
+                onClick={toggleAutoSpeak}
+                variant="ghost"
+                size="sm"
+                className={cn(
+                  "min-h-[36px] px-3 rounded-xl font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer border",
+                  autoSpeakEnabled
+                    ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200"
+                    : "bg-stone-100 hover:bg-stone-200/80 text-stone-700 border-stone-200/80",
+                )}
+                title={autoSpeakEnabled ? "קול אוטומטי פעיל" : "הקראה לפי דרישה"}
+                aria-label={autoSpeakEnabled ? "השתקת קול נועה" : "הפעלת קול נועה"}
+              >
+                {autoSpeakEnabled ? (
+                  <Volume2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                ) : (
+                  <VolumeX className="w-4 h-4 text-stone-500 shrink-0" />
+                )}
+                <span>{autoSpeakEnabled ? "קול פעיל" : "קול"}</span>
+              </Button>
 
-          {/* Voice Auto-Speak Toggle Button */}
-          <Button
-            id="voice-auto-speak-toggle"
-            onClick={toggleAutoSpeak}
-            variant="ghost"
-            size="sm"
-            className={cn(
-              "h-8 px-2.5 sm:px-3 rounded-full font-semibold text-xs flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer shadow-2xs border",
-              autoSpeakEnabled
-                ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300/80"
-                : "bg-stone-100/90 hover:bg-stone-200/80 text-stone-600 hover:text-stone-900 border-stone-200/60",
-            )}
-            title={
-              autoSpeakEnabled
-                ? "קול של נועה מופעל (נועה מדברת אוטומטית בעברית נשית בכל תשובה) - לחץ להשתקה"
-                : "קול של נועה מושתק (השמעה ידנית בלבד לפי דרישה) - לחץ להפעלה אוטומטית"
-            }
-            aria-label={autoSpeakEnabled ? "השתקת קול נועה" : "הפעלת קול נועה"}
-          >
-            {autoSpeakEnabled ? (
-              <>
-                <Volume2 className="w-3.5 h-3.5 text-emerald-600 animate-pulse shrink-0" />
-                <span className="hidden sm:inline">קול פעיל</span>
-                <span className="sm:hidden">קול</span>
-              </>
-            ) : (
-              <>
-                <VolumeX className="w-3.5 h-3.5 text-stone-400 shrink-0" />
-                <span className="hidden sm:inline">קול כבוי</span>
-                <span className="sm:hidden">קול</span>
-              </>
-            )}
-          </Button>
+              <VideoBackgroundSettingsButton isStreaming={isStreaming} />
 
-          {/* Visual Branch Builder Button with Maia Mascot Companion */}
-          <Button
-            id="branch-builder-toggle-button"
-            onClick={() => setActiveView("branch_builder")}
-            variant="ghost"
-            size="sm"
-            className="h-8 px-2.5 sm:px-3 rounded-full bg-gradient-to-r from-cyan-500/10 via-purple-500/10 to-pink-500/10 hover:from-cyan-500/20 hover:to-purple-500/20 text-purple-900 border border-purple-300/80 font-bold text-xs flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer shadow-2xs group"
-            title="פתיחת בונה הענפים הוויזואלי וליווי ע״י נועה (Maia AI)"
-            aria-label="בונה ענפים לוגיסטי"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-cyan-600 animate-spin" />
-            <span className="hidden sm:inline">בונה ענפים</span>
-            <span className="sm:hidden">ענפים</span>
-          </Button>
+              <Button
+                id="clear-history-button"
+                onClick={handleStartNewSession}
+                variant="ghost"
+                size="sm"
+                className="min-h-[36px] px-3 rounded-xl bg-stone-100 hover:bg-stone-200/80 text-stone-800 font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer border border-stone-200/80"
+                aria-label="התחל שיחה חדשה"
+                title="התחל שיחה חדשה"
+              >
+                <RotateCcw className="w-4 h-4 text-stone-600 shrink-0" />
+                <span>שיחה חדשה</span>
+              </Button>
+            </div>
 
-          {/* Live Product Inventory Catalog (מילון_לוגיסטי) */}
-          <Button
-            id="product-inventory-toggle-button"
-            onClick={() => setIsInventoryOpen(true)}
-            variant="ghost"
-            size="sm"
-            className="h-8 px-2.5 sm:px-3 rounded-full bg-sky-500/10 hover:bg-sky-500/20 text-sky-900 border border-sky-400/50 font-bold text-xs flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer shadow-2xs group"
-            title="פתיחת מאגר מלאי המוצרים מגיליון מילון_לוגיסטי (מק״טים, תמונות, סרטונים ומחירים)"
-            aria-label="מאגר מלאי מוצרים"
-          >
-            <Boxes className="w-3.5 h-3.5 text-sky-600" />
-            <span className="hidden sm:inline">מאגר מלאי</span>
-            <span className="sm:hidden">מלאי</span>
-          </Button>
-
-          {/* WhatsApp Customer Response Simulator (4 Core Branches) */}
-          <Button
-            id="whatsapp-simulator-toggle-button"
-            onClick={() => setIsWhatsAppSimulatorOpen(true)}
-            variant="ghost"
-            size="sm"
-            className="h-8 px-2.5 sm:px-3 rounded-full bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-800 border border-emerald-400/50 font-bold text-xs flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer shadow-2xs group"
-            title="פתיחת סימולטור מענה וואטסאפ ללקוחות (4 ענפי הליבה)"
-            aria-label="מענה וואטסאפ ללקוחות"
-          >
-            <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
-            <span className="hidden sm:inline">מענה וואטסאפ</span>
-            <span className="sm:hidden">וואטסאפ</span>
-          </Button>
-
-          <Button
-            id="clear-history-button"
-            onClick={handleStartNewSession}
-            variant="ghost"
-            size="sm"
-            className="h-8 px-3.5 rounded-full bg-stone-100 hover:bg-stone-200/80 text-stone-800 hover:text-stone-950 font-semibold text-xs flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer shadow-2xs border border-stone-200/60 group"
-            aria-label="התחל שיחה חדשה ונקה היסטוריה"
-            title="מחיקת היסטוריית השיחה והתחלת סשן חדש"
-          >
-            <RotateCcw className="w-3.5 h-3.5 text-stone-500 transition-transform duration-300 group-hover:-rotate-90 group-hover:text-stone-800" />
-            <span>שיחה חדשה</span>
-          </Button>
+            {/* Mobile Overflow Menu (keeps header uncrowded & <= 56px) */}
+            <div className="md:hidden">
+              <DropdownMenu dir="rtl">
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="min-h-[44px] min-w-[44px] rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 border border-stone-200/80 cursor-pointer"
+                    aria-label="תפריט פעולות"
+                  >
+                    <MoreVertical className="w-5 h-5" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  sideOffset={8}
+                  className="w-56 rounded-2xl p-1.5 bg-white border border-stone-200 shadow-xl z-50 [direction:rtl]"
+                >
+                  <DropdownMenuItem
+                    onClick={handleStartNewSession}
+                    className="min-h-[44px] rounded-xl gap-2.5 text-sm font-medium text-stone-800 cursor-pointer"
+                  >
+                    <RotateCcw className="w-4 h-4 text-stone-600" />
+                    <span>שיחה חדשה</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => setIsWhatsAppSimulatorOpen(true)}
+                    className="min-h-[44px] rounded-xl gap-2.5 text-sm font-medium text-emerald-800 cursor-pointer"
+                  >
+                    <MessageSquare className="w-4 h-4 text-emerald-600" />
+                    <span>מענה וואטסאפ ללקוחות</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => setActiveView("branch_builder")}
+                    className="min-h-[44px] rounded-xl gap-2.5 text-sm font-medium text-stone-800 cursor-pointer"
+                  >
+                    <GitBranch className="w-4 h-4 text-purple-600" />
+                    <span>בונה ענפים לוגיסטי</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={toggleAutoSpeak}
+                    className="min-h-[44px] rounded-xl gap-2.5 text-sm font-medium text-stone-800 cursor-pointer"
+                  >
+                    {autoSpeakEnabled ? (
+                      <Volume2 className="w-4 h-4 text-emerald-600" />
+                    ) : (
+                      <VolumeX className="w-4 h-4 text-stone-500" />
+                    )}
+                    <span>{autoSpeakEnabled ? "השתק הקראה אוטומטית" : "הפעל הקראה אוטומטית"}</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onClick={() => setIsAuthModalOpen(true)}
+                    className="min-h-[44px] rounded-xl gap-2.5 text-sm font-medium text-stone-700 cursor-pointer"
+                  >
+                    <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                    <span>סטטוס מכשיר וסנכרון</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={handleSeedConversation}
+                    disabled={isSeeding}
+                    className="min-h-[44px] rounded-xl gap-2.5 text-sm font-medium text-stone-700 cursor-pointer"
+                  >
+                    <Sparkles className="w-4 h-4 text-amber-600" />
+                    <span>{isSeeding ? "מרענן הקשר..." : "סנכרן הקשר שיחה"}</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          </div>
         </div>
       </header>
 
-      {/* Floating Auth & Security Alert Banner */}
+      {/* Non-overlapping Security/Auth Alert Banner */}
       {authBanner && (
         <div
-          className={`absolute top-14 left-4 right-4 z-30 p-2.5 sm:p-3 rounded-xl shadow-md border flex items-center justify-between gap-2 text-xs font-medium backdrop-blur-md transition-all ${
+          className={cn(
+            "relative z-20 shrink-0 mx-3 sm:mx-auto sm:max-w-3xl sm:w-full mt-2 px-3 py-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs font-medium",
             authBanner.type === "success"
-              ? "bg-emerald-50/95 border-emerald-300 text-emerald-900"
-              : "bg-red-50/95 border-red-300 text-red-900"
-          }`}
-          dir="rtl"
+              ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+              : "bg-red-50 border-red-200 text-red-900"
+          )}
         >
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             {authBanner.type === "success" ? (
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
             ) : (
               <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
             )}
-            <span>{authBanner.message}</span>
+            <span className="truncate">{authBanner.message}</span>
           </div>
           <button
+            type="button"
             onClick={() => setAuthBanner(null)}
-            className="text-stone-500 hover:text-stone-800 text-xs px-2 py-0.5 rounded cursor-pointer"
+            className="min-h-[32px] min-w-[32px] flex items-center justify-center text-stone-500 hover:text-stone-800 rounded-lg cursor-pointer shrink-0"
+            aria-label="סגור התראה"
           >
             ✕
           </button>
         </div>
       )}
 
-      <div className="relative z-10 h-full w-full">
+      {/* Scrollable Chat Viewport */}
+      <main className="relative z-10 flex-1 min-h-0 w-full flex flex-col">
         <MessageList
           messages={messages}
           isStreaming={isStreaming}
@@ -797,8 +815,9 @@ export function ChatShell() {
           isLoadingSpeech={isLoadingSpeech}
           onToggleSpeech={speak}
         />
-      </div>
+      </main>
 
+      {/* Bottom Safe-Area Docked Composer */}
       <Composer
         onSend={sendMessage}
         onStop={() => {

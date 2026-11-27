@@ -17,11 +17,12 @@ export const OfflineIndicator: React.FC = () => {
 
   return (
     <div
-      className="fixed bottom-20 sm:bottom-24 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 rounded-full bg-amber-600/95 backdrop-blur-md px-4 py-2 text-xs font-semibold text-white shadow-lg border border-amber-400/40 animate-in fade-in slide-in-from-bottom-3 duration-200"
+      className="fixed bottom-[calc(env(safe-area-inset-bottom)+5.5rem)] left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-2rem)] flex items-center gap-2 rounded-xl bg-amber-700/95 backdrop-blur-md px-3.5 py-2 text-xs font-medium text-white shadow-lg border border-amber-500/40 animate-in fade-in slide-in-from-bottom-3 duration-200"
       dir="rtl"
+      role="status"
     >
-      <WifiOff className="w-3.5 h-3.5 shrink-0 animate-pulse text-amber-200" />
-      <span>מצב לא מקוון — המערכת ממתינה לחיבור רשת...</span>
+      <WifiOff className="w-3.5 h-3.5 shrink-0 text-amber-200" />
+      <span className="truncate">מצב לא מקוון — ממתין לחיבור רשת</span>
     </div>
   )
 }

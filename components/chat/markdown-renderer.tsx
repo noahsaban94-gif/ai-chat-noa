@@ -84,46 +84,32 @@ function ProductChatImage({ src, alt }: { src: string; alt?: string }) {
   const isSheetStorage = currentSrc.startsWith("http")
 
   return (
-    <span className="block my-3 max-w-sm rounded-2xl overflow-hidden shadow-lg border border-slate-700/60 bg-slate-900 group relative">
-      <div className="relative overflow-hidden bg-slate-950/60 min-h-[160px] flex items-center justify-center">
+    <span className="block my-2.5 w-full max-w-[320px] sm:max-w-sm rounded-xl overflow-hidden border border-stone-200 bg-white shadow-xs">
+      <span className="relative block aspect-[4/3] w-full overflow-hidden bg-stone-50">
         <img
           src={currentSrc}
           alt={altTitle}
-          className="w-full h-auto object-cover max-h-72 transition-transform duration-300 group-hover:scale-105"
+          className="w-full h-full object-contain p-2"
           loading="lazy"
           referrerPolicy="no-referrer"
           onError={handleError}
         />
-        {/* Source badge */}
-        <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 z-10" dir="rtl">
-          {isLocalStorage ? (
-            <span className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold backdrop-blur-md border shadow-xs text-emerald-300 bg-emerald-950/85 border-emerald-500/40">
-              <FolderCheck className="w-3 h-3 text-emerald-400" />
-              <span>מאגר מקומי</span>
-            </span>
-          ) : isSheetStorage ? (
-            <span className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold backdrop-blur-md border shadow-xs text-sky-300 bg-sky-950/85 border-sky-500/40">
-              <Database className="w-3 h-3 text-sky-400" />
-              <span>גיליון מילון_לוגיסטי</span>
-            </span>
-          ) : (
-            <span className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold backdrop-blur-md border shadow-xs text-slate-300 bg-slate-900/85 border-slate-600/40">
-              <PackageCheck className="w-3 h-3 text-amber-400" />
-              <span>סבן חומרי בניין</span>
-            </span>
-          )}
-        </div>
-      </div>
-      {altTitle && (
-        <span className="block px-3 py-2 text-xs font-bold text-slate-200 bg-slate-950/95 text-center border-t border-slate-800 flex items-center justify-between" dir="rtl">
-          <span className="truncate">{altTitle}</span>
+      </span>
+      <span className="px-3 py-2 text-xs text-stone-800 bg-white border-t border-stone-100 flex items-center justify-between gap-2" dir="rtl">
+        <span className="font-semibold truncate">{altTitle}</span>
+        <span className="flex items-center gap-1.5 shrink-0">
           {detectedSku && (
-            <span className="text-[10px] font-mono text-emerald-400 bg-emerald-950/60 px-1.5 py-0.5 rounded border border-emerald-800/60 shrink-0">
+            <span className="text-[11px] font-mono tabular-nums text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
               מק״ט {detectedSku}
             </span>
           )}
+          {!detectedSku && (isLocalStorage || isSheetStorage) && (
+            <span className="text-[10px] font-medium text-stone-500">
+              {isLocalStorage ? "מאגר מקומי" : "מילון_לוגיסטי"}
+            </span>
+          )}
         </span>
-      )}
+      </span>
     </span>
   )
 }
@@ -345,7 +331,7 @@ export function MarkdownRenderer({
         // Heading support
         if (/^h[1-6]$/.test(tag)) {
           return (
-            <div className="font-bold text-slate-800 text-sm sm:text-base my-2 flex items-center gap-1.5 border-r-2 border-emerald-500 pr-2 py-0.5 bg-slate-50/70 rounded-l" dir="rtl">
+            <div className="font-bold text-stone-900 text-[15px] sm:text-base my-2 flex items-center gap-1.5 border-r-2 border-emerald-600 pr-2.5 py-0.5 bg-stone-50 rounded-l" dir="rtl">
               {domToReact(domNode.children as DOMNode[], parseOptions)}
             </div>
           )
@@ -353,13 +339,13 @@ export function MarkdownRenderer({
 
         // Horizontal Rule
         if (tag === "hr") {
-          return <div className="my-2.5 border-t border-slate-200/80 w-full" />
+          return <div className="my-2.5 border-t border-stone-200 w-full" />
         }
 
         // Paragraph
         if (tag === "p") {
           return (
-            <p className="my-1 leading-relaxed text-slate-700 text-xs sm:text-sm" dir="rtl">
+            <p className="my-1.5 leading-[1.65] text-stone-800 text-[15px]" dir="rtl">
               {domToReact(domNode.children as DOMNode[], parseOptions)}
             </p>
           )
@@ -368,7 +354,7 @@ export function MarkdownRenderer({
         // Ordered List
         if (tag === "ol") {
           return (
-            <ol className={cn("list-decimal list-inside space-y-1.5 my-2 pr-2 font-medium text-slate-700 text-xs sm:text-sm", domNode.attribs?.class, domNode.attribs?.className)}>
+            <ol className={cn("list-decimal list-inside space-y-1.5 my-2 pr-1 text-stone-800 text-[15px] leading-[1.6]", domNode.attribs?.class, domNode.attribs?.className)}>
               {domToReact(domNode.children as DOMNode[], parseOptions)}
             </ol>
           )
@@ -377,7 +363,7 @@ export function MarkdownRenderer({
         // Unordered List
         if (tag === "ul") {
           return (
-            <ul className={cn("list-disc list-inside space-y-1.5 my-2 pr-2 font-medium text-slate-700 text-xs sm:text-sm", domNode.attribs?.class, domNode.attribs?.className)}>
+            <ul className={cn("list-disc list-inside space-y-1.5 my-2 pr-1 text-stone-800 text-[15px] leading-[1.6]", domNode.attribs?.class, domNode.attribs?.className)}>
               {domToReact(domNode.children as DOMNode[], parseOptions)}
             </ul>
           )
@@ -386,7 +372,7 @@ export function MarkdownRenderer({
         // Quick chips container
         if (domNode.attribs?.class?.includes("quick-chips") || domNode.attribs?.className?.includes("quick-chips")) {
           return (
-            <div className={cn("quick-chips flex flex-wrap gap-2 mt-4 pt-3 border-t border-slate-200/80", domNode.attribs?.class, domNode.attribs?.className)} dir="rtl">
+            <div className={cn("quick-chips flex flex-wrap gap-2 mt-3.5 pt-3 border-t border-stone-200", domNode.attribs?.class, domNode.attribs?.className)} dir="rtl">
               {domToReact(domNode.children as DOMNode[], parseOptions)}
             </div>
           )
@@ -411,7 +397,7 @@ export function MarkdownRenderer({
       if (headingMatch) {
         const title = headingMatch[2].trim()
         elements.push(
-          <div key={`h-${keyIndex++}`} className="font-extrabold text-slate-800 text-sm sm:text-base my-2 flex items-center gap-1.5 border-r-2 border-emerald-500 pr-2 py-0.5 bg-slate-50/70 rounded-l" dir="rtl">
+          <div key={`h-${keyIndex++}`} className="font-bold text-stone-900 text-[15px] sm:text-base my-2 flex items-center gap-1.5 border-r-2 border-emerald-600 pr-2.5 py-0.5 bg-stone-50 rounded-l" dir="rtl">
             <span>{title}</span>
           </div>
         )
@@ -423,7 +409,7 @@ export function MarkdownRenderer({
       const hrMatch = remaining.match(/^(?:^|\n)(?:---|___|\*\*\*)\s*(?:\n|$)/)
       if (hrMatch) {
         elements.push(
-          <div key={`hr-${keyIndex++}`} className="my-2.5 border-t border-slate-200/80 w-full" />
+          <div key={`hr-${keyIndex++}`} className="my-2.5 border-t border-stone-200 w-full" />
         )
         remaining = remaining.slice(hrMatch[0].length)
         continue
@@ -463,7 +449,7 @@ export function MarkdownRenderer({
       const codeMatch = remaining.match(/^`([^`]+)`/)
       if (codeMatch) {
         elements.push(
-          <code key={keyIndex++} className="px-1.5 py-0.5 bg-stone-100 text-stone-700 rounded text-sm font-mono">
+          <code key={keyIndex++} className="px-1.5 py-0.5 bg-stone-100 text-stone-800 rounded text-[13px] font-mono">
             {codeMatch[1]}
           </code>,
         )
@@ -475,7 +461,7 @@ export function MarkdownRenderer({
       const boldMatch = remaining.match(/^\*\*([^*]+)\*\*/)
       if (boldMatch) {
         elements.push(
-          <strong key={keyIndex++} className="font-extrabold text-stone-900">
+          <strong key={keyIndex++} className="font-semibold text-stone-950">
             {boldMatch[1]}
           </strong>,
         )
@@ -944,24 +930,24 @@ export function MarkdownRenderer({
 
   return (
     <div
-      className={cn("text-sm whitespace-pre-wrap break-words leading-relaxed", className)}
+      className={cn("text-[15px] whitespace-pre-wrap break-words leading-[1.65] min-w-0 max-w-full", className)}
       style={style}
       dir="rtl"
     >
       {renderContent(currentStatic, false)}
       {renderContent(currentAnimating, true)}
 
-      {/* Render 3 Contextual Quick Chips if present and not streaming or when ready */}
+      {/* Render Contextual Quick Chips if present */}
       {chips.length > 0 && (
-        <div className="quick-chips flex flex-wrap gap-2 mt-4 pt-3 border-t border-slate-200/80" dir="rtl">
+        <div className="quick-chips flex flex-wrap gap-2 mt-3.5 pt-3 border-t border-stone-200" dir="rtl">
           {chips.map((chip, idx) => (
             <button
               key={idx}
               type="button"
               onClick={() => onActionClick?.(chip)}
-              className="quick-chip-btn flex items-center gap-1.5 bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-300 border border-slate-200 text-slate-700 px-3 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer shadow-xs active:scale-95 text-right"
+              className="quick-chip-btn inline-flex items-center gap-1.5 min-h-[38px] bg-stone-50 hover:bg-emerald-50 hover:text-emerald-800 hover:border-emerald-300 border border-stone-200 text-stone-800 px-3 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer active:scale-[0.98] text-right"
             >
-              <Sparkles className="w-3 h-3 text-emerald-500 shrink-0" />
+              <Sparkles className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
               <span>{chip}</span>
             </button>
           ))}

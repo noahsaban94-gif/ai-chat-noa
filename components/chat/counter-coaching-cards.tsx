@@ -85,19 +85,19 @@ function ProductCardItem({
   return (
     <div className="rounded-xl border border-stone-200 bg-white p-3 transition-colors hover:border-stone-300">
       <div className="flex items-start gap-3">
-        <div className="w-14 h-14 rounded-lg border border-stone-200 bg-stone-50 overflow-hidden shrink-0 flex items-center justify-center">
+        <div className="w-16 h-16 rounded-xl border border-stone-200 bg-stone-50 overflow-hidden shrink-0 flex items-center justify-center p-1">
           <img
             src={!imgFailed && product.imageUrl ? product.imageUrl : "/products/default-building-material.svg"}
             alt={product.name}
             referrerPolicy="no-referrer"
             onError={() => setImgFailed(true)}
-            className="w-full h-full object-cover"
+            className="w-full h-full object-contain"
           />
         </div>
 
         <div className="flex-1 min-w-0">
           <div className="flex items-start justify-between gap-2">
-            <h4 className="text-xs sm:text-sm font-semibold text-stone-900 leading-snug">
+            <h4 className="text-[13px] sm:text-sm font-semibold text-stone-900 leading-snug">
               {product.name}
             </h4>
             {product.netPrice != null ? (
@@ -133,16 +133,16 @@ function ProductCardItem({
             ) : null}
           </p>
 
-          <div className="flex flex-wrap items-center gap-1.5 mt-2">
+          <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
             {hasExpandableTech && (
               <button
                 type="button"
                 onClick={() => setShowTech((v) => !v)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-stone-200 bg-stone-50 hover:bg-stone-100 text-[11px] font-medium text-stone-700 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded-lg border border-stone-200 bg-stone-50 hover:bg-stone-100 text-xs font-medium text-stone-700 transition-colors cursor-pointer"
               >
-                <FileText className="w-3 h-3 text-stone-500" />
+                <FileText className="w-3.5 h-3.5 text-stone-500" />
                 <span>נתוני מלאי ויישום</span>
-                {showTech ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                {showTech ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
               </button>
             )}
 
@@ -151,9 +151,9 @@ function ProductCardItem({
                 href={product.techUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-blue-200 bg-blue-50/70 hover:bg-blue-100/80 text-[11px] font-medium text-blue-800 transition-colors"
+                className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded-lg border border-blue-200 bg-blue-50/70 hover:bg-blue-100/80 text-xs font-medium text-blue-800 transition-colors"
               >
-                <ExternalLink className="w-3 h-3" />
+                <ExternalLink className="w-3.5 h-3.5" />
                 <span>מפרט יצרן מאומת</span>
               </a>
             )}
@@ -162,9 +162,9 @@ function ProductCardItem({
               <button
                 type="button"
                 onClick={() => setShowVideo((v) => !v)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-rose-200 bg-rose-50/70 hover:bg-rose-100/80 text-[11px] font-medium text-rose-800 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50/70 hover:bg-rose-100/80 text-xs font-medium text-rose-800 transition-colors cursor-pointer"
               >
-                <Video className="w-3 h-3" />
+                <Video className="w-3.5 h-3.5" />
                 <span>{showVideo ? "הסתר סרטון" : "סרטון מוצר"}</span>
               </button>
             )}
@@ -175,10 +175,10 @@ function ProductCardItem({
                 onClick={() =>
                   onActionClick(`איך מציגים ללקוח את ${product.name} (מק"ט ${product.sku}) ומה חשוב לבדוק לפני מכירה?`)
                 }
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-stone-200 bg-white hover:bg-stone-50 text-[11px] font-medium text-stone-700 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-xs font-medium text-stone-700 transition-colors cursor-pointer"
               >
-                <Sparkles className="w-3 h-3 text-emerald-600" />
-                <span>הדרכת מכירה למוצר</span>
+                <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                <span>הדרכת מכירה</span>
               </button>
             )}
           </div>
@@ -544,18 +544,18 @@ export function CounterCoachingCards({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-stone-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+            className="fixed inset-0 z-50 bg-stone-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
             onClick={() => setOpenDeck(null)}
           >
             <motion.div
               initial={{ opacity: 0, scale: 0.96, y: 8 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 8 }}
-              className="w-full max-w-xl rounded-2xl border border-stone-200 bg-white shadow-xl overflow-hidden"
+              className="w-full sm:max-w-xl max-h-[88dvh] flex flex-col rounded-t-2xl sm:rounded-2xl border border-stone-200 bg-white shadow-xl overflow-hidden"
               dir="rtl"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex items-center justify-between px-4 py-3 border-b border-stone-200 bg-stone-50">
+              <div className="flex items-center justify-between px-4 py-3 border-b border-stone-200 bg-stone-50 shrink-0">
                 <div className="min-w-0">
                   <p className="text-[11px] text-indigo-700 font-semibold">{openDeck.category}</p>
                   <h4 className="text-sm font-bold text-stone-900 truncate">{openDeck.title}</h4>
@@ -563,21 +563,21 @@ export function CounterCoachingCards({
                 <button
                   type="button"
                   onClick={() => setOpenDeck(null)}
-                  className="p-1.5 rounded-lg text-stone-500 hover:text-stone-800 hover:bg-stone-200/70 cursor-pointer"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-stone-500 hover:text-stone-800 hover:bg-stone-200/70 cursor-pointer"
                   aria-label="סגור מצגת"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="p-5 min-h-[220px]">
+              <div className="p-5 min-h-[200px] overflow-y-auto flex-1">
                 <div className="text-[11px] font-medium text-stone-500 mb-2 tabular-nums">
                   שקף {slideIndex + 1} מתוך {openDeck.slides.length}
                 </div>
                 <h5 className="text-base font-bold text-stone-900 mb-3">
                   {openDeck.slides[slideIndex]?.heading}
                 </h5>
-                <ul className="space-y-2 text-xs sm:text-sm text-stone-700 leading-relaxed">
+                <ul className="space-y-2 text-sm text-stone-700 leading-relaxed">
                   {openDeck.slides[slideIndex]?.bullets.map((bullet, idx) => (
                     <li key={idx} className="flex items-start gap-2">
                       <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 mt-2 shrink-0" />
@@ -587,14 +587,14 @@ export function CounterCoachingCards({
                 </ul>
               </div>
 
-              <div className="flex items-center justify-between px-4 py-3 border-t border-stone-200 bg-stone-50">
+              <div className="flex items-center justify-between px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-stone-200 bg-stone-50 shrink-0">
                 <button
                   type="button"
                   disabled={slideIndex === 0}
                   onClick={() => setSlideIndex((i) => Math.max(0, i - 1))}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-stone-200 bg-white text-xs font-medium text-stone-700 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                  className="inline-flex items-center gap-1 min-h-[42px] px-4 py-1.5 rounded-xl border border-stone-200 bg-white text-xs font-semibold text-stone-700 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                 >
-                  <ChevronRight className="w-3.5 h-3.5" />
+                  <ChevronRight className="w-4 h-4" />
                   <span>הקודם</span>
                 </button>
                 <button
@@ -603,10 +603,10 @@ export function CounterCoachingCards({
                   onClick={() =>
                     setSlideIndex((i) => Math.min((openDeck.slides?.length || 1) - 1, i + 1))
                   }
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-indigo-600 bg-indigo-600 text-xs font-medium text-white disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                  className="inline-flex items-center gap-1 min-h-[42px] px-4 py-1.5 rounded-xl border border-indigo-600 bg-indigo-600 text-xs font-semibold text-white disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                 >
                   <span>הבא</span>
-                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <ChevronLeft className="w-4 h-4" />
                 </button>
               </div>
             </motion.div>

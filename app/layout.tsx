@@ -1,21 +1,32 @@
 import type React from "react"
 import type { Metadata, Viewport } from "next"
-import { Geist, Geist_Mono } from "next/font/google"
+import { Heebo, JetBrains_Mono } from "next/font/google"
 import { SonnerToaster } from "@/components/ui/sonner-toaster"
 import { OneSignalInit } from "@/components/onesignal-init"
+import { ServiceWorkerRegister } from "@/components/pwa/sw-register"
 import "./globals.css"
 
-const _geist = Geist({ subsets: ["latin"] })
-const _geistMono = Geist_Mono({ subsets: ["latin"] })
+const heebo = Heebo({
+  subsets: ["hebrew", "latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-heebo",
+  display: "swap",
+})
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  variable: "--font-jetbrains-mono",
+  display: "swap",
+})
 
 export const metadata: Metadata = {
-  title: "נועה AI ❤️ | ח. סבן חומרי בניין",
-  description: "העוזרת האישית והמוח הלוגיסטי-תפעולי של חברת ח. סבן חומרי בניין (1994) בע״מ, עם נעילת מכשירים ואימות OTP רב-מכשירי (PC + Samsung)",
-  generator: "v0.app",
+  title: "נועה — מדריכת הדלפק החכמה | ח. סבן חומרי בניין",
+  description: "מערכת פנימית חכמה לנציגי הדלפק והלוגיסטיקה של ח. סבן חומרי בניין (1994) בע״מ",
   applicationName: "נועה AI",
   openGraph: {
-    title: "נועה AI ❤️ | ח. סבן חומרי בניין",
-    description: "העוזרת האישית והמוח הלוגיסטי-תפעולי של חברת ח. סבן חומרי בניין (1994) בע״מ, עם נעילת מכשירים ואימות OTP רב-מכשירי (PC + Samsung)",
+    title: "נועה — מדריכת הדלפק החכמה | ח. סבן חומרי בניין",
+    description: "מערכת פנימית חכמה לנציגי הדלפק והלוגיסטיקה של ח. סבן חומרי בניין (1994) בע״מ",
   },
   appleWebApp: {
     capable: true,
@@ -70,11 +81,9 @@ export const metadata: Metadata = {
 }
 
 export const viewport: Viewport = {
-  themeColor: "#2563eb",
+  themeColor: "#ffffff",
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   viewportFit: "cover",
 }
 
@@ -84,8 +93,9 @@ export default function RootLayout({
   children: React.ReactNode
 }>) {
   return (
-    <html lang="he" dir="rtl">
-      <body className="font-sans antialiased">
+    <html lang="he" dir="rtl" className={`${heebo.variable} ${jetbrainsMono.variable}`}>
+      <body className="font-sans antialiased bg-stone-50 text-stone-900 overflow-hidden selection:bg-emerald-100 selection:text-emerald-950">
+        <ServiceWorkerRegister />
         <OneSignalInit />
         {children}
         <SonnerToaster />

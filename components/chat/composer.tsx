@@ -4,6 +4,7 @@ import type React from "react"
 
 import { useState, useRef, useCallback, type KeyboardEvent, useEffect } from "react"
 import { Square, Mic, MicOff, Brain, Paperclip, X, Loader2, Search, MessageSquare, Send } from "lucide-react"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { extractSkuFromText } from "@/lib/product-data-service"
@@ -92,7 +93,7 @@ export function Composer({
     const textarea = textareaRef.current
     if (textarea) {
       textarea.style.height = "auto"
-      const targetHeight = Math.min(Math.max(textarea.scrollHeight, 56), 220)
+      const targetHeight = Math.min(Math.max(textarea.scrollHeight, 44), 140)
       textarea.style.height = `${targetHeight}px`
     }
   }, [])
@@ -331,7 +332,7 @@ export function Composer({
         }
       } catch (err) {
         console.error("Microphone permission error:", err)
-        alert("נא לאשר גישה למיקרופון בהגדרות הדפדפן כדי להקליט הודעות לנועה.")
+        toast.error("נא לאשר גישה למיקרופון בהגדרות הדפדפן כדי להקליט הודעות")
         setIsRecording(false)
         isRecordingRef.current = false
       }
@@ -452,25 +453,25 @@ export function Composer({
   const currentModel = AI_MODELS.find((m) => m.id === selectedModel) || AI_MODELS[0]
 
   return (
-    <div className={cn("fixed bottom-4 left-0 right-0 px-4 pointer-events-none z-10", hasAnimated && "composer-intro")}>
-      <div className="relative max-w-2xl mx-auto pointer-events-auto">
+    <div
+      className={cn(
+        "relative z-20 shrink-0 w-full border-t border-stone-200/80 bg-white/95 backdrop-blur-md px-3 sm:px-4 pt-2 pb-[max(0.625rem,env(safe-area-inset-bottom))]",
+        hasAnimated && "composer-intro",
+      )}
+      dir="rtl"
+    >
+      <div className="max-w-3xl mx-auto w-full">
         <div
+          id="composer-input-box"
           className={cn(
-            "flex flex-col gap-3 p-4 bg-white border-stone-200 transition-all duration-300 border-none border-0 overflow-hidden relative rounded-3xl",
-            "focus-within:border-stone-300 focus-within:ring-2 focus-within:ring-stone-200",
+            "flex flex-col gap-2 p-2.5 sm:p-3 bg-stone-50/80 border border-stone-200/90 rounded-2xl transition-all duration-200 overflow-hidden relative",
+            "focus-within:bg-white focus-within:border-emerald-500/60 focus-within:ring-2 focus-within:ring-emerald-500/15",
             isQueryingSku && "ring-2 ring-amber-400/50 border-amber-300/80 sku-searching-glow"
           )}
-          style={{
-            minHeight: "171px",
-            height: "auto",
-            boxShadow: isQueryingSku
-              ? "rgba(245, 158, 11, 0.16) 0px 0px 0px 2px, rgba(245, 158, 11, 0.1) 0px 8px 24px -4px, rgba(14, 63, 126, 0.06) 0px 12px 12px -6px"
-              : "rgba(14, 63, 126, 0.06) 0px 0px 0px 1px, rgba(42, 51, 69, 0.06) 0px 1px 1px -0.5px, rgba(42, 51, 70, 0.06) 0px 3px 3px -1.5px, rgba(42, 51, 70, 0.06) 0px 6px 6px -3px, rgba(14, 63, 126, 0.06) 0px 12px 12px -6px, rgba(14, 63, 126, 0.06) 0px 24px 24px -12px",
-          }}
         >
           {/* Subtle scanning light beam on top border during SKU lookup */}
           {isQueryingSku && (
-            <div className="absolute top-0 left-0 right-0 h-1 overflow-hidden rounded-t-3xl bg-amber-500/10 z-20">
+            <div className="absolute top-0 left-0 right-0 h-1 overflow-hidden rounded-t-2xl bg-amber-500/10 z-20">
               <div className="h-full w-2/5 bg-gradient-to-r from-transparent via-amber-500 to-transparent sku-searching-scanner" />
             </div>
           )}
@@ -478,57 +479,53 @@ export function Composer({
           {/* Real-time SKU search feedback banner */}
           {isQueryingSku && (
             <div
-              className="flex items-center justify-between gap-2 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-50/95 via-orange-50/80 to-amber-50/95 border border-amber-200/90 text-amber-950 text-xs shadow-xs animate-in fade-in slide-in-from-top-1 duration-200"
+              className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-xs"
               dir="rtl"
             >
-              <div className="flex items-center gap-2">
-                <span className="relative flex h-2 w-2">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
-                </span>
-                <span className="font-semibold text-amber-950">
+              <div className="flex items-center gap-2 min-w-0">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-600 shrink-0" />
+                <span className="font-semibold truncate">
                   {activeSku
-                    ? `אני על זה ראמי  ${activeSku} ותמונת מוצר (מאתרת)...`
-                    : "מבצעת שאילתת מק\"ט במאגר המקומי ובגיליון מילון_לוגיסטי..."}
+                    ? `שולפת נתונים ותמונה למק״ט ${activeSku}...`
+                    : "מאתרת נתונים בגיליון מילון_לוגיסטי..."}
                 </span>
               </div>
-              <div className="flex items-center gap-1.5 text-[11px] font-medium text-amber-800">
-                <Loader2 className="w-3 h-3 animate-spin text-amber-600" />
-                <span className="hidden sm:inline">מאגר מקומי + גיליון</span>
-              </div>
+              <span className="hidden sm:inline text-[11px] font-medium text-amber-800 shrink-0">
+                מאגר מקומי + גיליון
+              </span>
             </div>
           )}
 
-          {/* Subtle preview indicator while typing an SKU */}
+          {/* Preview indicator while typing an SKU */}
           {!isQueryingSku && previewSku && (
             <div
-              className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-stone-100/90 border border-stone-200/80 text-stone-600 text-xs w-fit animate-in fade-in duration-150"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-stone-200 text-stone-600 text-xs w-fit max-w-full"
               dir="rtl"
             >
               <Search className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-              <span>
-                זוהה מק&quot;ט <strong className="text-amber-700 font-semibold">{previewSku}</strong> — בלחיצה על שלח תתבצע שאילתה במקור הנתונים
+              <span className="truncate">
+                זוהה מק&quot;ט <strong className="text-amber-700 font-mono tabular-nums">{previewSku}</strong>
               </span>
             </div>
           )}
 
           {/* Active WhatsApp Recipient Banner */}
           {activeWhatsAppRecipient && (
-            <div className="flex items-center justify-between px-3.5 py-1.5 bg-emerald-50 border border-emerald-300 rounded-xl text-xs text-emerald-900 shadow-2xs animate-in fade-in" dir="rtl">
-              <div className="flex items-center gap-2 font-bold">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-                <span className="text-emerald-800 flex items-center gap-1">
-                  <MessageSquare className="w-3.5 h-3.5 text-emerald-600 inline" />
-                  <span>מענה ישיר לוואטסאפ:</span>
+            <div className="flex items-center justify-between px-3 py-1.5 bg-emerald-50 border border-emerald-300 rounded-xl text-xs text-emerald-900" dir="rtl">
+              <div className="flex items-center gap-1.5 font-semibold min-w-0">
+                <MessageSquare className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span className="truncate">
+                  מענה לוואטסאפ: {activeWhatsAppRecipient.name}
                 </span>
-                <span className="text-emerald-950 font-black">{activeWhatsAppRecipient.name}</span>
-                <span className="font-mono text-emerald-700 text-[11px] font-normal">({activeWhatsAppRecipient.phone})</span>
+                <span className="font-mono text-emerald-700 text-[11px] font-normal hidden sm:inline">
+                  ({activeWhatsAppRecipient.phone})
+                </span>
               </div>
               {onClearWhatsAppRecipient && (
                 <button
                   type="button"
                   onClick={onClearWhatsAppRecipient}
-                  className="text-stone-400 hover:text-stone-700 text-[11px] font-medium px-2 py-0.5 rounded cursor-pointer hover:bg-emerald-100/60 transition-colors"
+                  className="min-h-[32px] px-2 text-stone-500 hover:text-stone-800 text-xs font-medium rounded-lg cursor-pointer hover:bg-emerald-100/60 shrink-0"
                 >
                   ✕ בטל
                 </button>
@@ -536,24 +533,26 @@ export function Composer({
             </div>
           )}
 
-          <div className="flex gap-2 items-center">
+          {/* Main Input Row */}
+          <div className="flex gap-2 items-end min-w-0">
             {uploadedImage && (
               <div className={cn("relative shrink-0", showImageBounce && "image-bounce")}>
-                <div className="w-12 h-12 rounded-lg overflow-hidden border border-stone-200">
+                <div className="w-12 h-12 rounded-xl overflow-hidden border border-stone-200 bg-white">
                   <Image
                     src={uploadedImage || "/placeholder.svg"}
-                    alt="Uploaded image"
+                    alt="תמונה מצורפת"
                     width={48}
                     height={48}
                     className="w-full h-full object-cover"
                   />
                 </div>
                 <button
+                  type="button"
                   onClick={removeImage}
-                  className="absolute -top-1.5 -right-1.5 w-5 h-5 bg-stone-800 hover:bg-stone-900 text-white rounded-full flex items-center justify-center transition-colors"
-                  aria-label="Remove image"
+                  className="absolute -top-1.5 -right-1.5 w-6 h-6 bg-stone-800 hover:bg-stone-900 text-white rounded-full flex items-center justify-center transition-colors cursor-pointer"
+                  aria-label="הסר תמונה"
                 >
-                  <X className="w-3 h-3" />
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
             )}
@@ -568,131 +567,123 @@ export function Composer({
               onKeyDown={handleKeyDown}
               placeholder={
                 activeWhatsAppRecipient
-                  ? `הקלד תשובה שתשוגר מיד לוואטסאפ של ${activeWhatsAppRecipient.name}... (Enter לשליחה)`
+                  ? `הקלד תשובה לוואטסאפ של ${activeWhatsAppRecipient.name}...`
                   : isQueryingSku
-                  ? `שולפת נתונים ותמונה עבור מק"ט ${activeSku || ""} ממקור הנתונים...`
+                  ? `מאתרת מק"ט ${activeSku || ""}...`
                   : isRecording
-                    ? "מקשיבה לך ראמי... (דבר בחופשיות)"
+                    ? "מקשיבה לך... (דבר בחופשיות)"
                     : isTranscribing
-                      ? "מתמללת את ההקלטה שלך לנועה..."
-                      : "כתוב הודעה לנועה... (Shift+Enter לשורה חדשה)"
+                      ? "מתמללת הקלטה..."
+                      : "תאר מה הלקוח מבקש או איזו בעיה הציג..."
               }
               disabled={isStreaming || disabled}
               rows={1}
               dir="auto"
               className={cn(
-                "flex-1 resize-none bg-transparent px-3.5 py-2.5 text-sm text-stone-800 placeholder:text-stone-400 text-right",
+                "flex-1 min-w-0 resize-none bg-transparent px-2 py-2 text-base sm:text-[15px] text-stone-900 placeholder:text-stone-400 text-right leading-relaxed",
                 "focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed",
-                "min-h-[56px] max-h-[220px] border border-stone-200/80 rounded-2xl overflow-y-auto transition-[height] duration-150 ease-out",
-                isQueryingSku && "border-amber-400/70 bg-amber-50/20",
-                activeWhatsAppRecipient && "border-emerald-400/80 bg-emerald-50/20 focus:border-emerald-500"
+                "min-h-[44px] max-h-[140px] overflow-y-auto",
+                isQueryingSku && "bg-amber-50/30 rounded-xl",
+                activeWhatsAppRecipient && "bg-emerald-50/30 rounded-xl"
               )}
-              style={{
-                minHeight: "56px",
-                maxHeight: "220px",
-                borderStyle: "double",
-                borderRadius: "19px",
-                borderWidth: "6.888889px",
-              }}
-              aria-label="Message input"
+              aria-label="תיאור סיטואציה או הודעה לנועה"
             />
 
             {isRecording && (
-              <div className="shrink-0 w-24">
+              <div className="shrink-0 w-20 sm:w-24 self-center">
                 <AudioWaveform isRecording={isRecording} stream={mediaStream} />
               </div>
             )}
 
             {activeWhatsAppRecipient ? (
               <button
+                type="button"
                 onClick={handleSend}
                 disabled={!value.trim() || disabled || isSendingWhatsApp}
                 className={cn(
-                  "h-9 px-3 rounded-full flex items-center gap-1.5 font-bold text-xs transition-all shadow-sm shrink-0",
+                  "min-h-[44px] px-3.5 rounded-xl flex items-center gap-1.5 font-semibold text-xs transition-all shrink-0",
                   !value.trim() || disabled || isSendingWhatsApp
-                    ? "bg-stone-200 text-stone-400 cursor-not-allowed opacity-50"
-                    : "bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer active:scale-95 shadow-emerald-500/20"
+                    ? "bg-stone-200 text-stone-400 cursor-not-allowed"
+                    : "bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer active:scale-95"
                 )}
-                title={`שגר מיד לוואטסאפ של ${activeWhatsAppRecipient.name}`}
-                aria-label="Send to WhatsApp"
+                title={`שלח לוואטסאפ של ${activeWhatsAppRecipient.name}`}
+                aria-label="שלח לוואטסאפ"
               >
                 {isSendingWhatsApp ? (
                   <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>משגר...</span>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>שולח...</span>
                   </>
                 ) : (
                   <>
-                    <Send className="w-3.5 h-3.5 rotate-180" />
-                    <span>שלח לוואטסאפ</span>
+                    <Send className="w-4 h-4 rotate-180" />
+                    <span>שלח</span>
                   </>
                 )}
               </button>
             ) : isStreaming ? (
               <button
+                type="button"
                 onClick={() => {
                   playClickSound()
                   onStop()
                 }}
-                className="relative h-9 w-9 shrink-0 transition-all rounded-full flex items-center justify-center cursor-pointer hover:scale-105"
-                aria-label="Stop generating"
+                className="relative min-h-[44px] min-w-[44px] shrink-0 transition-transform rounded-xl flex items-center justify-center cursor-pointer hover:scale-105 bg-red-50 border border-red-200"
+                aria-label="עצור תגובה"
               >
-                <AnimatedOrb size={36} variant="red" />
+                <AnimatedOrb size={32} variant="red" />
                 <Square
-                  className="w-4 h-4 absolute drop-shadow-md text-red-700"
+                  className="w-3.5 h-3.5 absolute text-red-700"
                   fill="currentColor"
                   aria-hidden="true"
                 />
               </button>
             ) : (
               <button
+                type="button"
                 onClick={handleSend}
                 disabled={(!value.trim() && !uploadedImage) || disabled}
                 className={cn(
-                  "relative h-9 w-9 shrink-0 transition-all rounded-full flex items-center justify-center",
+                  "min-h-[44px] min-w-[44px] shrink-0 transition-all rounded-xl flex items-center justify-center",
                   (!value.trim() && !uploadedImage) || disabled
-                    ? "opacity-50 cursor-not-allowed"
-                    : "cursor-pointer hover:scale-105",
+                    ? "bg-stone-200 text-stone-400 cursor-not-allowed"
+                    : "bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer active:scale-95 shadow-xs",
                 )}
-                aria-label="Send message"
+                aria-label="שלח הודעה"
               >
-                <AnimatedOrb size={36} />
+                <Send className="w-4 h-4 rotate-180" />
               </button>
             )}
           </div>
 
-          <div
-            className="flex items-center gap-2"
-            style={{
-              marginLeft: "3px",
-              marginTop: "2px",
-              marginRight: "64px",
-            }}
-          >
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*,audio/*,.ogg,.opus,.m4a,.mp3,.wav,.aac,.weba"
-              onChange={handleFileSelect}
-              className="hidden"
-              aria-label="צרף תמונה או הודעה קולית מוואטסאפ"
-            />
+          {/* Bottom Utility Toolbar (aligned cleanly, 44px touch targets) */}
+          <div className="flex items-center justify-between gap-2 pt-1 border-t border-stone-200/70">
+            <div className="flex items-center gap-1.5">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*,audio/*,.ogg,.opus,.m4a,.mp3,.wav,.aac,.weba"
+                onChange={handleFileSelect}
+                className="hidden"
+                aria-label="צרף תמונה או הקלטה"
+              />
 
-            <div className="relative">
               <Button
+                type="button"
                 onClick={toggleRecording}
                 disabled={isStreaming || disabled || isTranscribing}
                 size="icon"
+                variant="ghost"
                 className={cn(
-                  "h-9 w-9 shrink-0 transition-all rounded-full relative z-10 cursor-pointer",
+                  "min-h-[40px] min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] shrink-0 transition-colors rounded-xl cursor-pointer",
                   isRecording
-                    ? "bg-red-500 hover:bg-red-600 text-white animate-bounce-subtle ring-2 ring-red-300"
+                    ? "bg-red-500 hover:bg-red-600 text-white"
                     : isTranscribing
-                      ? "bg-purple-100 text-purple-700 ring-2 ring-purple-300"
-                      : "bg-zinc-100 hover:bg-zinc-200 text-stone-700",
+                      ? "bg-purple-100 text-purple-700"
+                      : "bg-white hover:bg-stone-100 text-stone-700 border border-stone-200/80",
                 )}
-                aria-label={isRecording ? "עצור הקלטה" : isTranscribing ? "מתמללת שמע..." : "הקלט הודעה קולית לנועה"}
-                title={isRecording ? "לחץ לסיום הקלטה" : isTranscribing ? "מתמללת שמע..." : "הקלט הודעה קולית (דיבור לטקסט)"}
+                aria-label={isRecording ? "עצור הקלטה" : isTranscribing ? "מתמללת שמע..." : "הקלט הודעה קולית"}
+                title={isRecording ? "לחץ לסיום הקלטה" : "הקלט הודעה קולית"}
               >
                 {isRecording ? (
                   <MicOff className="w-4 h-4" />
@@ -702,69 +693,75 @@ export function Composer({
                   <Mic className="w-4 h-4" />
                 )}
               </Button>
+
+              <Button
+                type="button"
+                onClick={() => {
+                  playClickSound()
+                  fileInputRef.current?.click()
+                }}
+                disabled={isStreaming || disabled}
+                size="icon"
+                variant="ghost"
+                className="min-h-[40px] min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] shrink-0 bg-white hover:bg-stone-100 text-stone-700 border border-stone-200/80 rounded-xl cursor-pointer"
+                aria-label="צרף תמונה או הודעה קולית"
+                title="צרף תמונה או הודעה קולית"
+              >
+                <Paperclip className="w-4 h-4" />
+              </Button>
+
+              <DropdownMenu dir="rtl">
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={isStreaming || disabled}
+                    className="min-h-[40px] sm:min-h-[36px] px-2.5 shrink-0 bg-white hover:bg-stone-100 text-stone-700 border border-stone-200/80 rounded-xl gap-1.5 text-xs font-medium cursor-pointer"
+                    aria-label="בחר מודל AI"
+                    onClick={playClickSound}
+                  >
+                    <Brain className="w-4 h-4 text-stone-600" />
+                    <span>{currentModel.name}</span>
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuPortal>
+                  <DropdownMenuContent
+                    align="start"
+                    side="top"
+                    sideOffset={8}
+                    className="w-44 p-1.5 rounded-2xl z-[9999] [direction:rtl]"
+                  >
+                    {AI_MODELS.map((model) => (
+                      <DropdownMenuItem
+                        key={model.id}
+                        onClick={() => {
+                          playClickSound()
+                          onModelChange(model.id)
+                        }}
+                        className={cn(
+                          "min-h-[40px] flex items-center cursor-pointer gap-2.5 rounded-xl",
+                          selectedModel === model.id && "bg-stone-100 font-semibold",
+                        )}
+                      >
+                        <Image
+                          src={model.icon || "/placeholder.svg"}
+                          alt={model.name}
+                          width={18}
+                          height={18}
+                          className="rounded-sm object-contain w-4 h-4"
+                        />
+                        <span className="text-sm">{model.name}</span>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenuPortal>
+              </DropdownMenu>
             </div>
 
-            <Button
-              onClick={() => {
-                playClickSound()
-                fileInputRef.current?.click()
-              }}
-              disabled={isStreaming || disabled}
-              size="icon"
-              className="h-9 w-9 shrink-0 bg-zinc-100 hover:bg-zinc-200 text-stone-700 rounded-full"
-              aria-label="צרף תמונה או הודעה קולית מוואטסאפ"
-              title="צרף תמונה או הודעה קולית מוואטסאפ (Voice-to-Order)"
-            >
-              <Paperclip className="w-4 h-4" />
-            </Button>
-
-            <DropdownMenu>
-              <DropdownMenuTrigger className="bg-zinc-100" asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  disabled={isStreaming || disabled}
-                  className="h-9 w-9 shrink-0 bg-zinc-100 hover:bg-zinc-200 text-stone-700 rounded-full"
-                  aria-label="Select AI model"
-                  onClick={playClickSound}
-                >
-                  <Brain className="w-4 h-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuPortal>
-                <DropdownMenuContent
-                  align="start"
-                  side="top"
-                  sideOffset={8}
-                  className="w-40 px-2 py-2 rounded-2xl z-[9999]"
-                >
-                  {AI_MODELS.map((model) => (
-                    <DropdownMenuItem
-                      key={model.id}
-                      onClick={() => {
-                        playClickSound()
-                        onModelChange(model.id)
-                      }}
-                      className={cn(
-                        "flex items-center cursor-pointer gap-3 rounded-lg",
-                        selectedModel === model.id && "bg-stone-100",
-                      )}
-                    >
-                      <Image
-                        src={model.icon || "/placeholder.svg"}
-                        alt={model.name}
-                        width={20}
-                        height={20}
-                        className="rounded-sm object-contain w-4 h-4"
-                      />
-                      <span className="text-sm">{model.name}</span>
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenuPortal>
-            </DropdownMenu>
-
-            <span className="text-xs text-stone-400">{currentModel.name}</span>
+            <span className="text-[11px] text-stone-400 hidden sm:inline">
+              Enter לשליחה · Shift+Enter לשורה חדשה
+            </span>
           </div>
         </div>
       </div>

@@ -4,28 +4,23 @@ import { AnimatedOrb } from "./animated-orb"
 
 export function TypingIndicator() {
   return (
-    <div className="flex gap-3 max-w-[90%] md:max-w-[80%] mr-auto animate-in fade-in slide-in-from-bottom-2 duration-300">
-      <div className="shrink-0 relative">
+    <div className="flex gap-2 sm:gap-2.5 max-w-[90%] sm:max-w-[80%] mr-auto animate-in fade-in slide-in-from-bottom-2 duration-300">
+      <div className="shrink-0">
         <img
           src="/assets/noa-profile.png"
-          alt="נועה AI - ח. סבן"
-          className="w-8 h-8 rounded-full object-cover object-top border-2 border-blue-600 shadow-sm"
+          alt="נועה — מדריכת הדלפק"
+          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full object-cover object-top border border-stone-200 shadow-2xs"
           referrerPolicy="no-referrer"
         />
-        <span className="absolute -top-1 -right-1 text-[10px] select-none leading-none">❤️</span>
       </div>
 
       {/* Typing dots */}
       <div
-        className="px-4 py-3 rounded-2xl rounded-bl-md bg-white border border-stone-200"
-        style={{
-          boxShadow:
-            "rgba(14, 63, 126, 0.04) 0px 0px 0px 1px, rgba(42, 51, 69, 0.04) 0px 1px 1px -0.5px, rgba(42, 51, 70, 0.04) 0px 3px 3px -1.5px, rgba(42, 51, 70, 0.04) 0px 6px 6px -3px, rgba(14, 63, 126, 0.04) 0px 12px 12px -6px, rgba(14, 63, 126, 0.04) 0px 24px 24px -12px",
-        }}
+        className="px-4 py-3 rounded-2xl rounded-tl-sm bg-white/95 border border-stone-200/90 shadow-2xs"
         role="status"
-        aria-label="Assistant is typing"
+        aria-label="נועה מקלידה"
       >
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
           <span className="w-2 h-2 rounded-full bg-stone-400 animate-bounce" style={{ animationDelay: "0ms" }} />
           <span className="w-2 h-2 rounded-full bg-stone-400 animate-bounce" style={{ animationDelay: "150ms" }} />
           <span className="w-2 h-2 rounded-full bg-stone-400 animate-bounce" style={{ animationDelay: "300ms" }} />
