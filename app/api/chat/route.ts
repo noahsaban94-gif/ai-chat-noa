@@ -1761,19 +1761,19 @@ ${matchedClientPrompt}
     let lastStreamError: unknown = null
 
     // 1. ניסיון קריאה ב-Gemini (אם מוגדר מפתח GEMINI_API_KEYS או GEMINI_API_KEY)
-    if (process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY) {
-      try {
-        const ai = getGenAI()
-        const modelsToTry = [
-          "gemini-4-hydrogen",
-          "gemini-3.1-flash-lite",
-          "gemini-flash-lite-latest",
-          "gemini-3.5-flash-lite",
-          "gemini-flash-latest",
-          "gemini-3.8-flash",
-          "gemini-3.6-flash",
-        ]
-
+if (process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY) {
+  try {
+    const apiKeys = getApiKeys()
+    const modelsToTry = [
+      "gemini-4-hydrogen",
+      "gemini-3.1-flash-lite",
+      "gemini-flash-lite-latest",
+      "gemini-3.5-flash-lite",
+      "gemini-flash-latest",
+      "gemini-3.8-flash",
+      "gemini-3.6-flash",
+    ]
+       const startKeyIdx = Math.floor(Math.random() * apiKeys.length)
         for (const modelName of modelsToTry) {
           for (let attempt = 0; attempt < 2; attempt++) {
             try {
