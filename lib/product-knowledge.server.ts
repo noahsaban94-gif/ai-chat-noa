@@ -11,6 +11,11 @@ import {
 } from "./logistics-dict.server"
 import { findMatchingPresentations } from "./presentation-library"
 import { findTrainingVideos } from "./training-videos"
+import {
+  findNotebookLmKnowledgeBySkuOrName,
+  searchNotebookLmKnowledge,
+  type NotebookLmProductKnowledge,
+} from "./notebooklm-knowledge"
 import type {
   ChatIntentType,
   CounterKnowledgeBundle,
@@ -124,11 +129,49 @@ export async function retrieveVerifiedCounterKnowledge(
     })
   }
 
+  const notebookLmMap = new Map<string, NotebookLmProductKnowledge>()
+  for (const item of matchedSheetItems) {
+    const match = findNotebookLmKnowledgeBySkuOrName(item.sku, item.name)
+    if (match) notebookLmMap.set(match.sku, match)
+  }
+  for (const hit of searchNotebookLmKnowledge(combinedText, 4)) {
+    if (!notebookLmMap.has(hit.sku)) {
+      notebookLmMap.set(hit.sku, hit)
+    }
+  }
+  const notebookLmInsights = Array.from(notebookLmMap.values()).slice(0, 4)
+
+  for (const nlm of notebookLmInsights) {
+    const key = `nlm-${nlm.sku}`
+    if (seenSpecKeys.has(key)) continue
+    seenSpecKeys.add(key)
+
+    const summaryParts = [
+      nlm.customerPitch,
+      nlm.standardNorm ? `תקן: ${nlm.standardNorm}` : null,
+      nlm.coverageKgPerSqm ? `צריכה: ${nlm.coverageKgPerSqm} ק״ג/מ״ר` : null,
+      nlm.coverageSqmPerUnit ? `כיסוי ליחידה: ${nlm.coverageSqmPerUnit} מ״ר` : null,
+      nlm.dilutionRatio ? `דילול/ערבוב: ${nlm.dilutionRatio}` : null,
+      nlm.dryingTime ? `זמני ייבוש: ${nlm.dryingTime}` : null,
+    ].filter(Boolean)
+
+    specs.push({
+      id: key,
+      title: `מפרט טכני ומכירתי — ${nlm.productName}`,
+      sku: nlm.sku,
+      summary: summaryParts.join(" · "),
+      steps: [...(nlm.substratePrep || []), ...(nlm.applicationSteps || [])],
+      safetyNotes: nlm.safetyNotes,
+      sourceName: "מאגר הידע המאומת (NotebookLM — ח. סבן)",
+    })
+  }
+
   const hasVerifiedData =
     products.length > 0 ||
     specs.length > 0 ||
     videos.length > 0 ||
-    presentations.length > 0
+    presentations.length > 0 ||
+    notebookLmInsights.length > 0
 
   return {
     intent,
@@ -138,6 +181,7 @@ export async function retrieveVerifiedCounterKnowledge(
     videos,
     presentations,
     complementaryProducts,
+    notebookLmInsights,
   }
 }
 
@@ -206,6 +250,47 @@ export function formatCounterKnowledgeForPrompt(bundle: CounterKnowledgeBundle):
     lines.push("\n#### 5. מוצרים משלימים אפשריים מתוך המילון (הציעי רק אם יש הצדקה מקצועית):")
     for (const cp of bundle.complementaryProducts) {
       lines.push(`- **${cp.name}** (מק"ט \`${cp.sku}\` | ${cp.category})`)
+    }
+  }
+
+  if (bundle.notebookLmInsights && bundle.notebookLmInsights.length > 0) {
+    lines.push(
+      "\n#### 6. ידע טכני, יישומי ומכירתי מאומת (מאגר NotebookLM של ח. סבן):"
+    )
+    for (const nlm of bundle.notebookLmInsights) {
+      lines.push(
+        `- **${nlm.productName}** (מק"ט \`${nlm.sku}\` | יצרן: ${nlm.manufacturer || "סבן"} | אריזה: ${nlm.packageVolumeLabel || "—"})`
+      )
+      if (nlm.standardNorm) lines.push(`  תקנים: ${nlm.standardNorm}`)
+      if (nlm.coverageKgPerSqm || nlm.coverageSqmPerUnit) {
+        lines.push(
+          `  צריכה וכיסוי: ${nlm.coverageKgPerSqm ? `${nlm.coverageKgPerSqm} ק״ג/מ״ר` : ""}${
+            nlm.coverageKgPerSqm && nlm.coverageSqmPerUnit ? " · " : ""
+          }${nlm.coverageSqmPerUnit ? `${nlm.coverageSqmPerUnit} מ״ר ליחידה` : ""}`
+        )
+      }
+      if (nlm.dilutionRatio) lines.push(`  ערבוב/דילול: ${nlm.dilutionRatio}`)
+      if (nlm.dryingTime) lines.push(`  זמני ייבוש: ${nlm.dryingTime}`)
+      if (nlm.substratePrep?.length) {
+        lines.push(`  הכנת תשתית: ${nlm.substratePrep.join(" | ")}`)
+      }
+      if (nlm.applicationSteps?.length) {
+        lines.push(`  שלבי יישום: ${nlm.applicationSteps.join(" -> ")}`)
+      }
+      if (nlm.safetyNotes?.length) {
+        lines.push(`  בטיחות ומגבלות: ${nlm.safetyNotes.join(" | ")}`)
+      }
+      if (nlm.complementarySkus?.length) {
+        lines.push(`  מוצרים משלימים נדרשים: ${nlm.complementarySkus.join(" · ")}`)
+      }
+      if (nlm.repFailurePreventionNotes?.length) {
+        lines.push(`  ⚠️ מניעת כשלים לנציג: ${nlm.repFailurePreventionNotes.join(" | ")}`)
+      }
+      if (nlm.repUpsellNotes?.length) {
+        lines.push(`  💡 טיפ מכירה / Upsell לדלפק: ${nlm.repUpsellNotes.join(" | ")}`)
+      }
+      if (nlm.customerPitch) lines.push(`  🗣️ מסר ללקוח: ${nlm.customerPitch}`)
+      if (nlm.objectionHandling) lines.push(`  🛡️ טיפול בהתנגדות מחיר: ${nlm.objectionHandling}`)
     }
   }
 

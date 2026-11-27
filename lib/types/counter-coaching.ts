@@ -1,3 +1,5 @@
+import type { NotebookLmProductKnowledge } from "../notebooklm-knowledge"
+
 export type ChatIntentType =
   | "counter_sales_training"
   | "logistics_ops"
@@ -66,4 +68,5 @@ export interface CounterKnowledgeBundle {
   videos: CounterVideoCard[]
   presentations: CounterPresentationCard[]
   complementaryProducts: CounterProductCard[]
+  notebookLmInsights?: NotebookLmProductKnowledge[]
 }

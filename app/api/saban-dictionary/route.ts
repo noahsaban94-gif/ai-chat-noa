@@ -10,6 +10,12 @@ import { buildExpandedCounterQuery } from "@/lib/logistics-dict.server"
 import { findTrainingVideos } from "@/lib/training-videos"
 import { findMatchingPresentations } from "@/lib/presentation-library"
 import { SABAN_FALLBACK_CATALOG } from "@/lib/saban-fallback-catalog"
+import {
+  NOTEBOOKLM_KNOWLEDGE_BASE,
+  findNotebookLmKnowledgeBySkuOrName,
+  notebookLmToLogisticsItem,
+  toEnrichedTechnicalSpec,
+} from "@/lib/notebooklm-knowledge"
 import type {
   CounterPresentationCard,
   CounterProductCard,
@@ -119,6 +125,35 @@ async function fetchFromSabanAppsScript(): Promise<SheetLogisticsItem[] | null> 
   return null
 }
 
+function mergeWithNotebookLmCatalog(baseItems: SheetLogisticsItem[]): SheetLogisticsItem[] {
+  const existingSkus = new Set(baseItems.map((it) => it.sku.toLowerCase()))
+  const merged = baseItems.map((it) => {
+    const nlm = findNotebookLmKnowledgeBySkuOrName(it.sku, it.name)
+    if (!nlm) return it
+    return {
+      ...it,
+      weightKg: it.weightKg || nlm.packageWeightKg || 0,
+      technicalInfo:
+        it.technicalInfo ||
+        [
+          nlm.customerPitch,
+          nlm.coverageKgPerSqm ? `צריכה: ${nlm.coverageKgPerSqm} ק״ג/מ״ר` : null,
+          nlm.dryingTime ? `ייבוש: ${nlm.dryingTime}` : null,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+    }
+  })
+
+  for (const nlm of NOTEBOOKLM_KNOWLEDGE_BASE) {
+    if (!existingSkus.has(nlm.sku.toLowerCase())) {
+      merged.push(notebookLmToLogisticsItem(nlm))
+      existingSkus.add(nlm.sku.toLowerCase())
+    }
+  }
+  return merged
+}
+
 async function loadUnifiedCatalog(): Promise<{
   items: SheetLogisticsItem[]
   source: "apps_script" | "google_sheet" | "local_fallback"
@@ -126,21 +161,21 @@ async function loadUnifiedCatalog(): Promise<{
   // 1. נסה דרך משתנה הסביבה היחיד SABAN_APPS_SCRIPT_URL
   const scriptItems = await fetchFromSabanAppsScript()
   if (scriptItems && scriptItems.length > 0) {
-    return { items: scriptItems, source: "apps_script" }
+    return { items: mergeWithNotebookLmCatalog(scriptItems), source: "apps_script" }
   }
 
   // 2. נסה דרך גיליון המילון הלוגיסטי המחובר (Fallback ראשון)
   try {
     const sheetItems = await fetchSheetLogisticsDictionary()
     if (sheetItems && sheetItems.length > 0) {
-      return { items: sheetItems, source: "google_sheet" }
+      return { items: mergeWithNotebookLmCatalog(sheetItems), source: "google_sheet" }
     }
   } catch (err) {
     console.warn("[SabanDictionaryAPI] Google Sheet CSV unavailable, falling back to local JSON:", err)
   }
 
   // 3. מערך JSON מקומי מוכן מראש (Fallback מובטח — לעולם לא מפיל את האפליקציה)
-  return { items: SABAN_FALLBACK_CATALOG, source: "local_fallback" }
+  return { items: mergeWithNotebookLmCatalog(SABAN_FALLBACK_CATALOG), source: "local_fallback" }
 }
 
 function mapToProductCard(item: SheetLogisticsItem, sourceLabel: string): CounterProductCard {
@@ -334,7 +369,7 @@ export async function GET(req: NextRequest) {
         `${found.name} ${found.category} ${found.sku}`
       )
 
-      // בדוק אם קיימת העשרה מאומתת ב-Firestore
+      // בדוק אם קיימת העשרה מאומתת ב-Firestore או במאגר ה-NotebookLM
       let cachedEnrichment: EnrichedTechnicalSpec | null = null
       if (db) {
         try {
@@ -343,6 +378,13 @@ export async function GET(req: NextRequest) {
             cachedEnrichment = snap.data() as EnrichedTechnicalSpec
           }
         } catch {}
+      }
+
+      if (!cachedEnrichment) {
+        const nlmMatch = findNotebookLmKnowledgeBySkuOrName(found.sku, found.name)
+        if (nlmMatch) {
+          cachedEnrichment = toEnrichedTechnicalSpec(nlmMatch, found.sku, found.name)
+        }
       }
 
       return NextResponse.json({

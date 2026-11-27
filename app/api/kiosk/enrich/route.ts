@@ -4,6 +4,11 @@ import { doc, getDoc, setDoc, serverTimestamp } from "firebase/firestore"
 import { db } from "@/lib/firebase-auth"
 import { findSheetProduct } from "@/lib/sheet-logistics-dictionary"
 import { SABAN_FALLBACK_CATALOG } from "@/lib/saban-fallback-catalog"
+import {
+  findNotebookLmKnowledgeBySkuOrName,
+  notebookLmToLogisticsItem,
+  toEnrichedTechnicalSpec,
+} from "@/lib/notebooklm-knowledge"
 import type { EnrichedTechnicalSpec } from "@/lib/dataService"
 
 export const runtime = "nodejs"
@@ -111,9 +116,13 @@ async function resolveVerifiedCatalogProduct(sku: string) {
   } catch {
     // Graceful fallback to local catalog
   }
-  return (
-    SABAN_FALLBACK_CATALOG.find((it) => it.sku.toLowerCase() === cleanSku) || null
+  const fallbackMatch = SABAN_FALLBACK_CATALOG.find(
+    (it) => it.sku.toLowerCase() === cleanSku
   )
+  if (fallbackMatch) return fallbackMatch
+
+  const nlmMatch = findNotebookLmKnowledgeBySkuOrName(sku)
+  return nlmMatch ? notebookLmToLogisticsItem(nlmMatch) : null
 }
 
 async function syncSpecToAppsScript(spec: EnrichedTechnicalSpec): Promise<boolean> {
@@ -231,6 +240,17 @@ export async function POST(req: NextRequest) {
         }
       } catch (cacheErr) {
         console.warn("[API /kiosk/enrich] Firestore cache read warning:", cacheErr)
+      }
+    }
+
+    if (!forceAiSearch) {
+      const nlmHit = findNotebookLmKnowledgeBySkuOrName(verifiedItem.sku, verifiedItem.name)
+      if (nlmHit) {
+        return NextResponse.json({
+          success: true,
+          fromPermanentCache: true,
+          spec: toEnrichedTechnicalSpec(nlmHit, verifiedItem.sku, verifiedItem.name),
+        })
       }
     }
 

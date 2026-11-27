@@ -17,6 +17,12 @@ import type {
 } from "./types/counter-coaching"
 import type { KioskOrderItem } from "./kiosk-calculator"
 import { SABAN_FALLBACK_CATALOG } from "./saban-fallback-catalog"
+import {
+  NOTEBOOKLM_KNOWLEDGE_BASE,
+  findNotebookLmKnowledgeBySkuOrName,
+  notebookLmToLogisticsItem,
+  toEnrichedTechnicalSpec,
+} from "./notebooklm-knowledge"
 
 // ============================================================================
 // 🔧 הגדרות תצורה מקומיות (קוד PIN לנציג או הדבקת JSON מקומי ידני)
@@ -148,7 +154,15 @@ function buildLocalFallbackPayload(
   queryKey: string
 ): CachedSearchPayload {
   const qLower = q.toLowerCase()
-  const allFallback: CounterProductCard[] = SABAN_FALLBACK_CATALOG.map((item) => ({
+  const existingSkus = new Set(SABAN_FALLBACK_CATALOG.map((it) => it.sku.toLowerCase()))
+  const combinedSource = [
+    ...SABAN_FALLBACK_CATALOG,
+    ...NOTEBOOKLM_KNOWLEDGE_BASE.filter((n) => !existingSkus.has(n.sku.toLowerCase())).map(
+      notebookLmToLogisticsItem
+    ),
+  ]
+
+  const allFallback: CounterProductCard[] = combinedSource.map((item) => ({
     sku: item.sku,
     name: item.name,
     category: item.category,
@@ -168,7 +182,7 @@ function buildLocalFallbackPayload(
   const filtered = allFallback.filter((item) => {
     if (category !== "all" && item.category !== category) return false
     if (!qLower) return true
-    const rawSource = SABAN_FALLBACK_CATALOG.find((x) => x.sku === item.sku)
+    const rawSource = combinedSource.find((x) => x.sku === item.sku)
     const hay = `${item.sku} ${item.name} ${item.category} ${rawSource?.keywords || ""}`.toLowerCase()
     return qLower.split(/\s+/).some((tok) => tok.length >= 2 && hay.includes(tok)) || hay.includes(qLower)
   })
@@ -357,6 +371,13 @@ export async function resolveOrEnrichProductSpec(
     const localHit = await getCachedSpec(product.sku)
     if (localHit) {
       return localHit
+    }
+
+    const nlmMatch = findNotebookLmKnowledgeBySkuOrName(product.sku, product.name)
+    if (nlmMatch) {
+      const nlmSpec = toEnrichedTechnicalSpec(nlmMatch, product.sku, product.name)
+      await saveCachedSpec(nlmSpec)
+      return nlmSpec
     }
   }
 
