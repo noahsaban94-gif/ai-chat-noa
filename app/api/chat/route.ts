@@ -31,24 +31,59 @@ import {
 } from "firebase/firestore"
 import type { AuthorizedUser } from "@/lib/types/device-auth"
 
-let aiClient: GoogleGenAI | null = null
 
-function getGenAI(): GoogleGenAI {
-  if (!aiClient) {
-    const rawKeys = process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY || ""
-    const apiKey = rawKeys.split(",")[0]?.trim() || process.env.GEMINI_API_KEY
-    aiClient = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          "User-Agent": "aistudio-build",
-        },
-      },
-    })
-  }
-  return aiClient
+// ─── Gemini client helpers ───────────────────────────────────────────
+const clientCache = new Map<string, GoogleGenAI>()
+
+function getApiKeys(): string[] {
+  const raw = process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY || ""
+  return Array.from(
+    new Set(
+      raw
+        .split(",")
+        .map((k) => k.trim())
+        .filter(Boolean)
+    )
+  )
 }
 
+function getGenAI(apiKey?: string): GoogleGenAI {
+  const keys = getApiKeys()
+  const key = apiKey || keys[0]
+  if (!key) {
+    throw new Error("No Gemini API key configured (GEMINI_API_KEYS / GEMINI_API_KEY)")
+  }
+
+  let client = clientCache.get(key)
+  if (!client) {
+    client = new GoogleGenAI({
+      apiKey: key,
+      httpOptions: {
+        headers: { "User-Agent": "aistudio-build" },
+      },
+    })
+    clientCache.set(key, client)
+  }
+  return client
+}
+
+function isBillingOrQuotaError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err)
+  const lower = msg.toLowerCase()
+  return (
+    msg.includes("402") ||
+    msg.includes("429") ||
+    msg.includes("503") ||
+    msg.includes("RESOURCE_EXHAUSTED") ||
+    msg.includes("UNAVAILABLE") ||
+    lower.includes("credits are depleted") ||
+    lower.includes("prepayment") ||
+    lower.includes("quota") ||
+    lower.includes("billing") ||
+    lower.includes("rate limit")
+  )
+}
+// ─────────────────────────────────────────────────────────────────────
 const STATIC_LOGISTICS_CATALOG = [
   // --- אגרגטים ותפזורת בלות ---
   {
