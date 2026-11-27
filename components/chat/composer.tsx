@@ -3,8 +3,20 @@
 import type React from "react"
 
 import { useState, useRef, useCallback, type KeyboardEvent, useEffect } from "react"
-import { Square, Mic, MicOff, Brain, Paperclip, X, Loader2, Search, MessageSquare, Send } from "lucide-react"
-import { toast } from "sonner"
+import {
+  Square,
+  Mic,
+  MicOff,
+  Brain,
+  Paperclip,
+  X,
+  Loader2,
+  Search,
+  MessageSquare,
+  Send,
+  AudioLines,
+  Languages,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { extractSkuFromText } from "@/lib/product-data-service"
@@ -18,6 +30,7 @@ import {
 import Image from "next/image"
 import { AnimatedOrb } from "./animated-orb"
 import { AudioWaveform } from "./audio-waveform"
+import { useVoiceInput, type VoiceLanguage } from "@/hooks/use-voice-input"
 
 export type AIModel = "google/gemini-2.0-flash-001" | "openai/gpt-4o" | "anthropic/claude-sonnet-4"
 
@@ -55,24 +68,16 @@ export function Composer({
   onSendWhatsAppReply,
 }: ComposerProps) {
   const [value, setValue] = useState("")
-  const [isRecording, setIsRecording] = useState(false)
-  const [isTranscribing, setIsTranscribing] = useState(false)
+  const [isAudioFileTranscribing, setIsAudioFileTranscribing] = useState(false)
   const [isSendingWhatsApp, setIsSendingWhatsApp] = useState(false)
   const [uploadedImage, setUploadedImage] = useState<string | null>(null)
   const [showImageBounce, setShowImageBounce] = useState(false)
   const [hasAnimated, setHasAnimated] = useState(false)
-  const [mediaStream, setMediaStream] = useState<MediaStream | null>(null)
   const [localSearching, setLocalSearching] = useState(false)
   const [localSku, setLocalSku] = useState<string | null>(null)
 
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const recognitionRef = useRef<any>(null)
-  const isRecordingRef = useRef(false)
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
-  const audioChunksRef = useRef<Blob[]>([])
-  const speechRecognitionTextRef = useRef("")
-  const baseTextRef = useRef("")
 
   // SKU detection from current input text
   const previewSku = extractSkuFromText(value)
@@ -106,84 +111,6 @@ export function Composer({
     adjustTextareaHeight()
   }, [adjustTextareaHeight])
 
-  const initRecognition = useCallback(() => {
-    if (typeof window === "undefined") return null
-    const SpeechRecognition =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
-    if (!SpeechRecognition) return null
-
-    try {
-      const recognition = new SpeechRecognition()
-      recognition.continuous = true
-      recognition.interimResults = true
-      recognition.lang = "he-IL"
-
-      recognition.onresult = (event: any) => {
-        let interimText = ""
-        let newFinalText = ""
-
-        for (let i = 0; i < event.results.length; i++) {
-          const res = event.results[i]
-          if (res.isFinal) {
-            newFinalText += res[0].transcript + " "
-          } else {
-            interimText += res[0].transcript
-          }
-        }
-
-        const fullSpeech = (newFinalText + interimText).trim()
-        if (fullSpeech) {
-          speechRecognitionTextRef.current = fullSpeech
-          const prefix = baseTextRef.current ? baseTextRef.current.trim() + " " : ""
-          const combined = prefix + fullSpeech
-          setValue(combined)
-          if (textareaRef.current) {
-            textareaRef.current.value = combined
-            handleInput()
-          }
-        }
-      }
-
-      recognition.onerror = (event: any) => {
-        console.warn("Speech recognition notice:", event.error)
-        if (event.error === "no-speech") return
-        if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-          // Do not crash - media recorder fallback will take over seamlessly
-          try {
-            recognition.stop()
-          } catch {}
-        }
-      }
-
-      recognition.onend = () => {
-        if (isRecordingRef.current && recognitionRef.current) {
-          try {
-            recognitionRef.current.start()
-          } catch {
-            // Already active or stopped
-          }
-        }
-      }
-
-      return recognition
-    } catch (e) {
-      console.warn("Failed to create SpeechRecognition:", e)
-      return null
-    }
-  }, [handleInput])
-
-  useEffect(() => {
-    recognitionRef.current = initRecognition()
-
-    return () => {
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.stop()
-        } catch {}
-      }
-    }
-  }, [initRecognition])
-
   useEffect(() => {
     // Trigger intro animation after mount
     setHasAnimated(true)
@@ -201,192 +128,107 @@ export function Composer({
     audio.play().catch(() => {})
   }, [])
 
-  const stopActiveRecording = useCallback(async () => {
-    isRecordingRef.current = false
-    setIsRecording(false)
+  const submitMessageText = useCallback(
+    async (rawText: string) => {
+      const trimmed = rawText.trim()
+      if ((!trimmed && !uploadedImage) || isStreaming || disabled) return
 
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.stop()
-      } catch {}
-    }
-
-    const recorder = mediaRecorderRef.current
-    if (recorder && recorder.state !== "inactive") {
-      try {
-        recorder.requestData()
-      } catch {}
-
-      recorder.onstop = async () => {
-        // Stop audio tracks after recorder finished
-        if (mediaStream) {
-          mediaStream.getTracks().forEach((track) => track.stop())
-          setMediaStream(null)
+      if (activeWhatsAppRecipient && onSendWhatsAppReply) {
+        if (!trimmed) return
+        setIsSendingWhatsApp(true)
+        setValue("")
+        setUploadedImage(null)
+        if (textareaRef.current) {
+          textareaRef.current.style.height = "auto"
         }
-
-        // If Web Speech already captured text, keep it!
-        if (speechRecognitionTextRef.current.trim().length > 0) {
-          return
+        try {
+          await onSendWhatsAppReply(activeWhatsAppRecipient.phone, trimmed)
+        } finally {
+          setIsSendingWhatsApp(false)
         }
-
-        const audioBlob = new Blob(audioChunksRef.current, {
-          type: recorder.mimeType || "audio/webm",
-        })
-
-        if (audioBlob.size > 200) {
-          setIsTranscribing(true)
-          try {
-            const formData = new FormData()
-            formData.append("audio", audioBlob, "recording.webm")
-
-            const res = await fetch("/api/transcribe", {
-              method: "POST",
-              body: formData,
-            })
-
-            if (res.ok) {
-              const data = await res.json()
-              if (data.text && data.text.trim()) {
-                const prefix = baseTextRef.current ? baseTextRef.current.trim() + " " : ""
-                const fullText = prefix + data.text.trim()
-                setValue(fullText)
-                if (textareaRef.current) {
-                  textareaRef.current.value = fullText
-                  textareaRef.current.focus()
-                  handleInput()
-                }
-              }
-            }
-          } catch (err) {
-            console.error("AI Transcription error:", err)
-          } finally {
-            setIsTranscribing(false)
-          }
-        }
+        return
       }
 
-      try {
-        recorder.stop()
-      } catch (err) {
-        console.warn("Error stopping recorder:", err)
+      if (extractSkuFromText(trimmed)) {
+        setLocalSearching(true)
+        setLocalSku(extractSkuFromText(trimmed))
       }
-    } else {
-      if (mediaStream) {
-        mediaStream.getTracks().forEach((track) => track.stop())
-        setMediaStream(null)
+
+      onSend(rawText || "נועה תציצי בתמונה ", uploadedImage || undefined)
+      setValue("")
+      setUploadedImage(null)
+      if (textareaRef.current) {
+        textareaRef.current.style.height = "auto"
       }
-    }
-  }, [mediaStream, handleInput])
+    },
+    [uploadedImage, isStreaming, disabled, activeWhatsAppRecipient, onSendWhatsAppReply, onSend],
+  )
+
+  const {
+    language: voiceLanguage,
+    languageMeta: voiceLanguageMeta,
+    handsFreeEnabled,
+    isListening: isRecording,
+    isSpeechDetected,
+    isTranscribing: isVoiceTranscribing,
+    interimText,
+    autoSendPending,
+    usingFallbackRecorder,
+    mediaStream,
+    toggleListening,
+    stopListening,
+    setLanguage: setVoiceLanguage,
+    toggleHandsFree,
+    cancelAutoSend,
+    resetSession: resetVoiceSession,
+  } = useVoiceInput({
+    currentValue: value,
+    onTranscriptChange: (nextText) => {
+      setValue(nextText)
+      if (textareaRef.current) {
+        textareaRef.current.value = nextText
+        handleInput()
+      }
+    },
+    onAutoSend: (finalText) => {
+      playClickSound()
+      void submitMessageText(finalText)
+    },
+    onStartSound: playRecordSound,
+  })
+
+  const isTranscribing = isAudioFileTranscribing || isVoiceTranscribing
 
   const toggleRecording = useCallback(async () => {
     playClickSound()
+    await toggleListening()
+  }, [playClickSound, toggleListening])
 
-    if (isRecording) {
-      await stopActiveRecording()
-    } else {
-      playRecordSound()
-      baseTextRef.current = value
-      speechRecognitionTextRef.current = ""
-      audioChunksRef.current = []
-
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-        setMediaStream(stream)
-        isRecordingRef.current = true
-        setIsRecording(true)
-
-        // Setup MediaRecorder for universal AI transcription fallback
-        try {
-          let mimeType = ""
-          if (typeof MediaRecorder !== "undefined") {
-            if (MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) {
-              mimeType = "audio/webm;codecs=opus"
-            } else if (MediaRecorder.isTypeSupported("audio/webm")) {
-              mimeType = "audio/webm"
-            } else if (MediaRecorder.isTypeSupported("audio/mp4")) {
-              mimeType = "audio/mp4"
-            }
-          }
-          const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
-          recorder.ondataavailable = (e) => {
-            if (e.data && e.data.size > 0) {
-              audioChunksRef.current.push(e.data)
-            }
-          }
-          recorder.start(100)
-          mediaRecorderRef.current = recorder
-        } catch (e) {
-          console.warn("MediaRecorder start notice:", e)
-        }
-
-        // Start Web Speech Recognition
-        if (!recognitionRef.current) {
-          recognitionRef.current = initRecognition()
-        }
-        if (recognitionRef.current) {
-          try {
-            recognitionRef.current.start()
-          } catch (e) {
-            console.warn("Recognition start notice:", e)
-          }
-        }
-      } catch (err) {
-        console.error("Microphone permission error:", err)
-        toast.error("נא לאשר גישה למיקרופון בהגדרות הדפדפן כדי להקליט הודעות")
-        setIsRecording(false)
-        isRecordingRef.current = false
+  // Global Alt+M shortcut for quick hands-free voice toggle
+  useEffect(() => {
+    const onGlobalKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.altKey && (e.key === "m" || e.key === "M" || e.key === "צ")) {
+        if (isStreaming || disabled || isTranscribing) return
+        e.preventDefault()
+        void toggleRecording()
       }
     }
-  }, [isRecording, value, playClickSound, playRecordSound, stopActiveRecording, initRecognition])
+    window.addEventListener("keydown", onGlobalKeyDown)
+    return () => window.removeEventListener("keydown", onGlobalKeyDown)
+  }, [toggleRecording, isStreaming, disabled, isTranscribing])
 
   const handleSend = useCallback(async () => {
     if ((!value.trim() && !uploadedImage) || isStreaming || disabled) return
     playClickSound()
-
-    // במצב מענה ישיר לוואטסאפ של לקוח
-    if (activeWhatsAppRecipient && onSendWhatsAppReply) {
-      const textToSend = value.trim()
-      if (!textToSend) return
-      setIsSendingWhatsApp(true)
-      setValue("")
-      setUploadedImage(null)
-      baseTextRef.current = ""
-      speechRecognitionTextRef.current = ""
-      if (textareaRef.current) {
-        textareaRef.current.style.height = "auto"
-      }
-      try {
-        await onSendWhatsAppReply(activeWhatsAppRecipient.phone, textToSend)
-      } finally {
-        setIsSendingWhatsApp(false)
-      }
-      return
-    }
-
-    if (previewSku) {
-      setLocalSearching(true)
-      setLocalSku(previewSku)
-    }
-
-    if (isRecording && recognitionRef.current) {
-      recognitionRef.current.stop()
-      setIsRecording(false)
-    }
-    onSend(value || "נועה תציצ בתמונה ", uploadedImage || undefined)
-    setValue("")
-    setUploadedImage(null)
-    baseTextRef.current = ""
-    speechRecognitionTextRef.current = ""
-    if (textareaRef.current) {
-      textareaRef.current.style.height = "auto"
-    }
-  }, [value, uploadedImage, isStreaming, disabled, onSend, isRecording, playClickSound, previewSku, activeWhatsAppRecipient, onSendWhatsAppReply])
+    resetVoiceSession()
+    await submitMessageText(value)
+  }, [value, uploadedImage, isStreaming, disabled, playClickSound, resetVoiceSession, submitMessageText])
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLTextAreaElement>) => {
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault()
-        handleSend()
+        void handleSend()
       }
     },
     [handleSend],
@@ -412,7 +254,7 @@ export function Composer({
         }
         reader.readAsDataURL(file)
       } else if (isAudio) {
-        setIsTranscribing(true)
+        setIsAudioFileTranscribing(true)
         try {
           const formData = new FormData()
           formData.append("audio", file, file.name || "voice-note.ogg")
@@ -425,7 +267,7 @@ export function Composer({
           if (res.ok) {
             const data = await res.json()
             if (data.text && data.text.trim()) {
-              const prefix = baseTextRef.current ? baseTextRef.current.trim() + " " : ""
+              const prefix = value.trim() ? value.trim() + " " : ""
               const fullText = `${prefix}🎙️ [הודעה קולית / WhatsApp Voice]: "${data.text.trim()}"`
               setValue(fullText)
               if (textareaRef.current) {
@@ -438,12 +280,12 @@ export function Composer({
         } catch (err) {
           console.error("Audio transcription error:", err)
         } finally {
-          setIsTranscribing(false)
+          setIsAudioFileTranscribing(false)
         }
       }
       e.target.value = ""
     },
-    [playClickSound, handleInput],
+    [playClickSound, handleInput, value],
   )
 
   const removeImage = useCallback(() => {
@@ -533,6 +375,78 @@ export function Composer({
             </div>
           )}
 
+          {/* Active Web Speech / Voice Input Live Bar */}
+          {(isRecording || isTranscribing) && (
+            <div
+              className={cn(
+                "flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs transition-colors",
+                autoSendPending
+                  ? "bg-emerald-50 border-emerald-300 text-emerald-950"
+                  : isRecording
+                    ? "bg-rose-50/90 border-rose-200 text-rose-950"
+                    : "bg-purple-50 border-purple-200 text-purple-950",
+              )}
+              dir="rtl"
+              role="status"
+              aria-live="polite"
+            >
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                {isTranscribing ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-purple-600 shrink-0" />
+                ) : (
+                  <span
+                    className={cn(
+                      "w-2.5 h-2.5 rounded-full shrink-0",
+                      autoSendPending
+                        ? "bg-emerald-600 animate-pulse"
+                        : isSpeechDetected
+                          ? "bg-rose-600 animate-ping"
+                          : "bg-rose-500 animate-pulse",
+                    )}
+                  />
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold truncate">
+                    {isTranscribing
+                      ? "מתמללת שמע..."
+                      : autoSendPending
+                        ? voiceLanguageMeta.autoSendingText
+                        : voiceLanguageMeta.listeningText}
+                  </div>
+                  {interimText && (
+                    <div
+                      className="text-[11px] text-stone-700 truncate mt-0.5"
+                      dir="auto"
+                    >
+                      {interimText}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {autoSendPending && (
+                  <button
+                    type="button"
+                    onClick={cancelAutoSend}
+                    className="min-h-[30px] px-2.5 py-1 rounded-lg bg-white border border-emerald-300 text-emerald-900 hover:bg-emerald-100 text-[11px] font-semibold cursor-pointer"
+                  >
+                    בטל שליחה
+                  </button>
+                )}
+                {isRecording && (
+                  <button
+                    type="button"
+                    onClick={() => void stopListening()}
+                    className="min-h-[30px] px-2.5 py-1 rounded-lg bg-white border border-rose-200 text-rose-800 hover:bg-rose-100 text-[11px] font-semibold cursor-pointer"
+                  >
+                    עצור
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Main Input Row */}
           <div className="flex gap-2 items-end min-w-0">
             {uploadedImage && (
@@ -567,14 +481,14 @@ export function Composer({
               onKeyDown={handleKeyDown}
               placeholder={
                 activeWhatsAppRecipient
-                  ? `הקלד תשובה לוואטסאפ של ${activeWhatsAppRecipient.name}...`
+                  ? `הקלד או דבר תשובה לוואטסאפ של ${activeWhatsAppRecipient.name}...`
                   : isQueryingSku
                   ? `מאתרת מק"ט ${activeSku || ""}...`
                   : isRecording
-                    ? "מקשיבה לך... (דבר בחופשיות)"
+                    ? voiceLanguageMeta.listeningText
                     : isTranscribing
                       ? "מתמללת הקלטה..."
-                      : "תאר מה הלקוח מבקש או איזו בעיה הציג..."
+                      : "תאר או דבר: מה הלקוח מבקש או איזו בעיה הציג..."
               }
               disabled={isStreaming || disabled}
               rows={1}
@@ -589,9 +503,34 @@ export function Composer({
               aria-label="תיאור סיטואציה או הודעה לנועה"
             />
 
-            {isRecording && (
+            {isRecording && usingFallbackRecorder && (
               <div className="shrink-0 w-20 sm:w-24 self-center">
                 <AudioWaveform isRecording={isRecording} stream={mediaStream} />
+              </div>
+            )}
+
+            {isRecording && !usingFallbackRecorder && (
+              <div
+                className="shrink-0 flex items-center gap-[3px] h-8 px-1.5 self-center"
+                aria-hidden="true"
+              >
+                {[0, 1, 2, 3, 4].map((bar) => (
+                  <span
+                    key={bar}
+                    className={cn(
+                      "w-1 rounded-full transition-all duration-150",
+                      isSpeechDetected
+                        ? "bg-rose-500 animate-pulse"
+                        : "bg-stone-300",
+                    )}
+                    style={{
+                      height: isSpeechDetected
+                        ? `${12 + ((bar * 7) % 14)}px`
+                        : "8px",
+                      animationDelay: `${bar * 90}ms`,
+                    }}
+                  />
+                ))}
               </div>
             )}
 
@@ -657,8 +596,8 @@ export function Composer({
           </div>
 
           {/* Bottom Utility Toolbar (aligned cleanly, 44px touch targets) */}
-          <div className="flex items-center justify-between gap-2 pt-1 border-t border-stone-200/70">
-            <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-stone-200/70">
+            <div className="flex flex-wrap items-center gap-1.5">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -682,8 +621,19 @@ export function Composer({
                       ? "bg-purple-100 text-purple-700"
                       : "bg-white hover:bg-stone-100 text-stone-700 border border-stone-200/80",
                 )}
-                aria-label={isRecording ? "עצור הקלטה" : isTranscribing ? "מתמללת שמע..." : "הקלט הודעה קולית"}
-                title={isRecording ? "לחץ לסיום הקלטה" : "הקלט הודעה קולית"}
+                aria-label={
+                  isRecording
+                    ? `עצור דיבור (${voiceLanguageMeta.label})`
+                    : isTranscribing
+                      ? "מתמללת שמע..."
+                      : `הפעל דיבור לטקסט (${voiceLanguageMeta.label})`
+                }
+                aria-pressed={isRecording}
+                title={
+                  isRecording
+                    ? "לחץ לעצירת מיקרופון (Alt+M)"
+                    : `הכתבה קולית ב${voiceLanguageMeta.label} (Alt+M)`
+                }
               >
                 {isRecording ? (
                   <MicOff className="w-4 h-4" />
@@ -693,6 +643,68 @@ export function Composer({
                   <Mic className="w-4 h-4" />
                 )}
               </Button>
+
+              {/* Hebrew / Arabic Speech Language Selector */}
+              <div
+                className="inline-flex items-center rounded-xl bg-white border border-stone-200/80 p-0.5 shrink-0"
+                role="group"
+                aria-label="שפת זיהוי דיבור"
+              >
+                <Languages className="w-3.5 h-3.5 text-stone-400 mx-1 hidden sm:block shrink-0" aria-hidden="true" />
+                {(["he-IL", "ar-IL"] as VoiceLanguage[]).map((langCode) => {
+                  const isActive = voiceLanguage === langCode
+                  const label = langCode === "he-IL" ? "עב" : "عر"
+                  const fullLabel = langCode === "he-IL" ? "עברית" : "العربية"
+                  return (
+                    <button
+                      key={langCode}
+                      type="button"
+                      onClick={() => {
+                        playClickSound()
+                        setVoiceLanguage(langCode)
+                      }}
+                      disabled={isStreaming || disabled}
+                      className={cn(
+                        "min-h-[34px] sm:min-h-[30px] px-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer",
+                        isActive
+                          ? "bg-emerald-600 text-white shadow-2xs"
+                          : "text-stone-600 hover:bg-stone-100",
+                      )}
+                      aria-pressed={isActive}
+                      aria-label={`שפת דיבור: ${fullLabel}`}
+                      title={`שפת דיבור: ${fullLabel}`}
+                    >
+                      {label}
+                    </button>
+                  )
+                })}
+              </div>
+
+              {/* Hands-Free Auto-Send Toggle */}
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound()
+                  toggleHandsFree()
+                }}
+                disabled={isStreaming || disabled}
+                className={cn(
+                  "inline-flex items-center gap-1 min-h-[40px] sm:min-h-[36px] px-2.5 rounded-xl border text-xs font-medium transition-colors cursor-pointer shrink-0",
+                  handsFreeEnabled
+                    ? "bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100"
+                    : "bg-white border-stone-200/80 text-stone-600 hover:bg-stone-100",
+                )}
+                aria-pressed={handsFreeEnabled}
+                aria-label="מצב ללא ידיים — שליחה אוטומטית בסיום דיבור"
+                title={
+                  handsFreeEnabled
+                    ? "מצב ללא ידיים פעיל: הודעה תישלח אוטומטית בסיום הדיבור"
+                    : "הפעל מצב ללא ידיים לשליחה אוטומטית בסיום דיבור"
+                }
+              >
+                <AudioLines className={cn("w-3.5 h-3.5 shrink-0", handsFreeEnabled ? "text-emerald-700" : "text-stone-500")} />
+                <span>ללא ידיים</span>
+              </button>
 
               <Button
                 type="button"
