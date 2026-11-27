@@ -1,7 +1,8 @@
 "use client"
 
 import { useState, useEffect, useCallback, useRef } from "react"
-import { RotateCcw, Trash2, Sparkles, ShieldAlert, CheckCircle2, Volume2, VolumeX, Boxes, MessageSquare, MoreVertical, GitBranch, ShieldCheck } from "lucide-react"
+import Link from "next/link"
+import { RotateCcw, Trash2, Sparkles, ShieldAlert, CheckCircle2, Volume2, VolumeX, Boxes, MessageSquare, MoreVertical, GitBranch, ShieldCheck, Headset, MonitorSmartphone } from "lucide-react"
 import { MessageList } from "./message-list"
 import { Composer, type AIModel } from "./composer"
 import { Button } from "@/components/ui/button"
@@ -13,6 +14,8 @@ import { DevicePairingModal } from "./device-pairing-modal"
 import { VisualBranchBuilder } from "@/components/branch-builder/VisualBranchBuilder"
 import { WhatsAppReplySimulator } from "@/components/branch-builder/WhatsAppReplySimulator"
 import { ProductInventoryModal } from "./product-inventory-modal"
+import { KioskStaffInboxModal, listenToActiveKioskSessions } from "@/components/kiosk/kiosk-staff-inbox-modal"
+import type { KioskLiveSessionSummary } from "@/lib/kiosk-live-chat"
 import { useSpeech } from "@/hooks/use-speech"
 import { cn } from "@/lib/utils"
 import {
@@ -93,6 +96,8 @@ export function ChatShell() {
   const [activeView, setActiveView] = useState<"chat" | "branch_builder">("chat")
   const [isWhatsAppSimulatorOpen, setIsWhatsAppSimulatorOpen] = useState(false)
   const [isInventoryOpen, setIsInventoryOpen] = useState(false)
+  const [isKioskInboxOpen, setIsKioskInboxOpen] = useState(false)
+  const [kioskSessions, setKioskSessions] = useState<KioskLiveSessionSummary[]>([])
 
   // 🔒 Device Binding & Hardware Session State
   const [currentSession, setCurrentSession] = useState<DeviceSession | null>(null)
@@ -200,6 +205,14 @@ export function ChatShell() {
     return () => {
       if (unsubscribe) unsubscribe()
     }
+  }, [])
+
+  // Listen to live customer specialist chat requests coming from branch /kiosk stations
+  useEffect(() => {
+    const unsubscribe = listenToActiveKioskSessions((sessions) => {
+      setKioskSessions(sessions)
+    })
+    return () => unsubscribe()
   }, [])
 
   // Load messages from localStorage on mount as backup
@@ -635,6 +648,32 @@ export function ChatShell() {
 
             {/* Desktop Secondary Actions */}
             <div className="hidden md:flex items-center gap-1.5">
+              <Link
+                href="/kiosk"
+                className="min-h-[36px] px-3 rounded-xl bg-stone-100 hover:bg-stone-200/80 text-stone-900 border border-stone-200/80 font-semibold text-xs flex items-center gap-1.5 transition-colors"
+                title="פתח את עמדת הקיוסק הטכנית ללקוחות הסניף"
+              >
+                <MonitorSmartphone className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>קיוסק</span>
+              </Link>
+
+              <Button
+                id="kiosk-inbox-toggle-button"
+                onClick={() => setIsKioskInboxOpen(true)}
+                variant="ghost"
+                size="sm"
+                className="min-h-[36px] px-3 rounded-xl bg-white hover:bg-stone-100 text-stone-900 border border-stone-200/80 font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                title="מענה בזמן אמת ללקוחות עמדת הקיוסק"
+              >
+                <Headset className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>פניות קיוסק</span>
+                {kioskSessions.filter((s) => s.status === "waiting_specialist").length > 0 && (
+                  <span className="font-mono tabular-nums text-[11px] bg-emerald-700 text-white px-1.5 py-0.5 rounded-md">
+                    {kioskSessions.filter((s) => s.status === "waiting_specialist").length}
+                  </span>
+                )}
+              </Button>
+
               <Button
                 id="whatsapp-simulator-toggle-button"
                 onClick={() => setIsWhatsAppSimulatorOpen(true)}
@@ -724,6 +763,22 @@ export function ChatShell() {
                   >
                     <RotateCcw className="w-4 h-4 text-stone-600" />
                     <span>שיחה חדשה</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    asChild
+                    className="min-h-[44px] rounded-xl gap-2.5 text-sm font-medium text-stone-900 cursor-pointer"
+                  >
+                    <Link href="/kiosk">
+                      <MonitorSmartphone className="w-4 h-4 text-emerald-700" />
+                      <span>עמדת קיוסק טכנית</span>
+                    </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => setIsKioskInboxOpen(true)}
+                    className="min-h-[44px] rounded-xl gap-2.5 text-sm font-medium text-stone-900 cursor-pointer"
+                  >
+                    <Headset className="w-4 h-4 text-emerald-700" />
+                    <span>פניות מומחה מהקיוסק ({kioskSessions.length})</span>
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() => setIsWhatsAppSimulatorOpen(true)}
@@ -936,6 +991,14 @@ export function ChatShell() {
         onSendProductToChat={(promptText) => {
           sendMessage(promptText)
         }}
+      />
+
+      {/* Live Kiosk Customer Specialist Inbox */}
+      <KioskStaffInboxModal
+        isOpen={isKioskInboxOpen}
+        onClose={() => setIsKioskInboxOpen(false)}
+        staffName={currentSession ? currentSession.name : "ראמי מסארוה"}
+        sessions={kioskSessions}
       />
     </div>
   )
