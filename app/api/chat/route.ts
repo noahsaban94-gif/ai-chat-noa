@@ -1,11 +1,12 @@
 /**
- * EMERGENCY STUB — full route was corrupted by a failed remote push.
- * Restore the full file ASAP from commit 51e242d6bfd86c0c0ed06d7bafdd4276b488f7a3
+ * EMERGENCY STUB on branch fix/restore-full-chat-route
  *
+ * Full restore (run locally):
  *   git checkout 51e242d6bfd86c0c0ed06d7bafdd4276b488f7a3 -- app/api/chat/route.ts
- *   git add app/api/chat/route.ts && git commit -m "fix: restore full chat route" && git push
+ *   # then apply response-cache blocks from docs/RESTORE_CHAT_ROUTE.md
+ *   git add app/api/chat/route.ts && git commit && git push
  *
- * After restore, re-apply response-cache integration (see lib/response-cache.ts).
+ * See docs/RESTORE_CHAT_ROUTE.md
  */
 import { NextResponse } from "next/server"
 
@@ -16,9 +17,10 @@ export async function POST() {
   return NextResponse.json(
     {
       error:
-        "Chat API temporarily offline: route.ts needs full restore from commit 51e242d6. See repo README or previous working deploy.",
+        "Chat API: restore full route.ts from commit 51e242d6 on this branch, then open PR to main.",
+      branch: "fix/restore-full-chat-route",
       restore_commit: "51e242d6bfd86c0c0ed06d7bafdd4276b488f7a3",
-      path: "app/api/chat/route.ts",
+      docs: "docs/RESTORE_CHAT_ROUTE.md",
     },
     { status: 503 }
   )
