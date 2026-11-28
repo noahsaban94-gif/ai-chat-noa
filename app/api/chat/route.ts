@@ -3,7 +3,7 @@
  *
  * Full restore (run locally):
  *   git checkout 51e242d6bfd86c0c0ed06d7bafdd4276b488f7a3 -- app/api/chat/route.ts
- *   # then apply response-cache blocks from docs/RESTORE_CHAT_ROUTE.md
+ *   # then apply response-cache blocks from docs/RESTORE_CHAT_ROUTE.md  
  *   git add app/api/chat/route.ts && git commit && git push
  *
  * See docs/RESTORE_CHAT_ROUTE.md
