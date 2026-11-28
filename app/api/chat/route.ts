@@ -36,16 +36,96 @@ import type { AuthorizedUser } from "@/lib/types/device-auth"
 const clientCache = new Map<string, GoogleGenAI>()
 
 function getApiKeys(): string[] {
-  const raw = process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY || ""
-  return Array.from(
-    new Set(
-      raw
-        .split(",")
-        .map((k) => k.trim())
-        .filter(Boolean)
-    )
-  )
-}
+  // 1. ניסיון קריאה ב-Gemini (אם מוגדר מפתח GEMINI_API_KEYS או GEMINI_API_KEY)
+    if (process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY) {
+      try {
+        const apiKeys = getApiKeys()
+        if (apiKeys.length === 0) {
+          throw new Error("No valid Gemini API keys found")
+        }
+
+        const modelsToTry = [
+          "gemini-4-hydrogen",
+          "gemini-3.1-flash-lite",
+          "gemini-flash-lite-latest",
+          "gemini-3.5-flash-lite",
+          "gemini-flash-latest",
+          "gemini-3.8-flash",
+          "gemini-3.6-flash",
+        ]
+
+        const startKeyIdx = Math.floor(Math.random() * apiKeys.length)
+
+        outer: for (const modelName of modelsToTry) {
+          for (let i = 0; i < apiKeys.length; i++) {
+            const keyIdx = (startKeyIdx + i) % apiKeys.length
+            const currentKey = apiKeys[keyIdx]
+            const ai = getGenAI(currentKey)
+
+            for (let attempt = 0; attempt < 2; attempt++) {
+              try {
+                responseStream = await ai.models.generateContentStream({
+                  model: modelName,
+                  contents,
+                  config: { systemInstruction },
+                })
+                if (responseStream) break outer
+              } catch (err: unknown) {
+                lastStreamError = err
+                const errMsg = err instanceof Error ? err.message : String(err)
+
+                if (
+                  (errMsg.includes("503") || errMsg.includes("UNAVAILABLE")) &&
+                  attempt === 0
+                ) {
+                  await new Promise((r) => setTimeout(r, 600))
+                  continue
+                }
+
+                if (isBillingOrQuotaError(err)) {
+                  console.warn(`Key #${keyIdx} billing/quota for ${modelName}, next key`)
+                  break
+                }
+
+                console.warn(`Model ${modelName} (key #${keyIdx}) stream failed:`, errMsg)
+                break
+              }
+            }
+          }
+        }
+
+        if (!responseStream) {
+          for (const modelName of modelsToTry) {
+            for (let i = 0; i < apiKeys.length; i++) {
+              const keyIdx = (startKeyIdx + i) % apiKeys.length
+              try {
+                const ai = getGenAI(apiKeys[keyIdx])
+                const directRes = await ai.models.generateContent({
+                  model: modelName,
+                  contents,
+                  config: { systemInstruction },
+                })
+                if (directRes.text) {
+                  return new Response(directRes.text, {
+                    headers: {
+                      "Content-Type": "text/plain; charset=utf-8",
+                      "Cache-Control": "no-cache, no-transform",
+                      "X-Noa-Intent": intentClassification.intent,
+                      "X-Noa-Sub-Intent": intentClassification.subIntent,
+                    },
+                  })
+                }
+              } catch (e) {
+                console.warn(`Direct generateContent ${modelName} key#${keyIdx} failed:`, e)
+                if (isBillingOrQuotaError(e)) continue
+              }
+            }
+          }
+        }
+      } catch (geminiErr) {
+        console.warn("Gemini client error, moving to multi-provider fallback:", geminiErr)
+      }
+    }
 
 function getGenAI(apiKey?: string): GoogleGenAI {
   const keys = getApiKeys()
