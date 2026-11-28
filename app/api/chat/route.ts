@@ -1,7 +1,7 @@
 /**
  * Working chat API route (compact restore).
- * Full logistics prompts/catalog can be re-merged from commit 51e242d6 later.
- * Includes: multi-key Gemini rotation, response_cache, streaming.
+ * Fixes: systemInstruction requires apiVersion v1beta.
+ * Includes multi-key Gemini rotation, response_cache, streaming.
  */
 import { GoogleGenAI } from "@google/genai"
 import {
@@ -35,8 +35,10 @@ function getGenAI(apiKey?: string): GoogleGenAI {
   }
   let client = clientCache.get(key)
   if (!client) {
+    // v1beta required for systemInstruction and many flash models
     client = new GoogleGenAI({
       apiKey: key,
+      apiVersion: "v1beta",
       httpOptions: { headers: { "User-Agent": "aistudio-build" } },
     })
     clientCache.set(key, client)
@@ -93,7 +95,6 @@ export async function POST(req: Request) {
         .find((m: { role?: string; content?: string }) => m.role === "user")
         ?.content || ""
 
-    // Response cache (0 Gemini tokens on HIT)
     if (latestUserMessage.trim()) {
       try {
         const cacheResult = await lookupResponseCache(latestUserMessage)
@@ -139,6 +140,19 @@ export async function POST(req: Request) {
       }
     }
 
+    // Prepend system persona as first user turn (works on v1 and v1beta)
+    const withSystem = [
+      {
+        role: "user",
+        parts: [{ text: `[הוראות מערכת]\n${SYSTEM_HE}` }],
+      },
+      {
+        role: "model",
+        parts: [{ text: "הבנתי. אני נועה מסבן — מוכנה לעזור." }],
+      },
+      ...normalized,
+    ]
+
     const startKeyIdx = Math.floor(Math.random() * apiKeys.length)
     let lastError: unknown = null
 
@@ -147,9 +161,10 @@ export async function POST(req: Request) {
         const keyIdx = (startKeyIdx + i) % apiKeys.length
         const ai = getGenAI(apiKeys[keyIdx])
         try {
+          // Prefer systemInstruction on v1beta; contents already include persona fallback
           const responseStream = await ai.models.generateContentStream({
             model: modelName,
-            contents: normalized,
+            contents: withSystem,
             config: { systemInstruction: SYSTEM_HE },
           })
 
@@ -198,12 +213,62 @@ export async function POST(req: Request) {
         } catch (err) {
           lastError = err
           const msg = err instanceof Error ? err.message : String(err)
-          console.warn(`Gemini ${modelName} key#${keyIdx} failed:`, msg.slice(0, 160))
+          console.warn(`Gemini ${modelName} key#${keyIdx} failed:`, msg.slice(0, 200))
+
+          // Retry same key/model without systemInstruction if API version rejects it
+          if (msg.includes("systemInstruction") || msg.includes("Developer instruction") || msg.includes("v1beta")) {
+            try {
+              const responseStream = await ai.models.generateContentStream({
+                model: modelName,
+                contents: withSystem,
+              })
+              const encoder = new TextEncoder()
+              let fullText = ""
+              const readable = new ReadableStream({
+                async start(controller) {
+                  try {
+                    for await (const chunk of responseStream) {
+                      const text = chunk.text
+                      if (text) {
+                        fullText += text
+                        controller.enqueue(encoder.encode(text))
+                      }
+                    }
+                  } catch {
+                    if (!fullText.trim()) {
+                      controller.enqueue(encoder.encode("ראמי, נסה שוב בעוד רגע."))
+                    }
+                  } finally {
+                    controller.close()
+                    if (fullText.trim() && latestUserMessage.trim()) {
+                      storeResponseCache({
+                        query: latestUserMessage,
+                        answer: fullText,
+                        intent: "general",
+                        modelUsed: modelName,
+                      }).catch(() => {})
+                    }
+                  }
+                },
+              })
+              return new Response(readable, {
+                headers: {
+                  "Content-Type": "text/plain; charset=utf-8",
+                  "X-Noa-Cache": "MISS",
+                  "X-Noa-Model": modelName,
+                },
+              })
+            } catch (err2) {
+              lastError = err2
+              continue
+            }
+          }
           continue
         }
       }
     }
 
+    // Direct non-stream fallback (no systemInstruction — max compatibility)
     for (const modelName of MODELS) {
       for (let i = 0; i < apiKeys.length; i++) {
         const keyIdx = (startKeyIdx + i) % apiKeys.length
@@ -211,8 +276,7 @@ export async function POST(req: Request) {
           const ai = getGenAI(apiKeys[keyIdx])
           const direct = await ai.models.generateContent({
             model: modelName,
-            contents: normalized,
-            config: { systemInstruction: SYSTEM_HE },
+            contents: withSystem,
           })
           const text = direct.text || ""
           if (text.trim()) {
