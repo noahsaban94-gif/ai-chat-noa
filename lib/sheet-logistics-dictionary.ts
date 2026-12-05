@@ -67,8 +67,8 @@ export interface SheetLogisticsFetchResult {
 }
 
 export const LOGISTICS_SPREADSHEET_ID = "1FsLseQrKbIj_AvlE6-dW4J12Gr88P3uaoFVBjEcUjsw"
-export const LOGISTICS_TAB_GID = "1132613266"
-export const LOGISTICS_LEGACY_TAB_GID = "769309855"
+export const LOGISTICS_TAB_GID = "769309855"
+export const LOGISTICS_LEGACY_TAB_GID = "1132613266"
 export const LOGISTICS_TAB_NAMES = ["מילון_לוגיסט", "מילון_לוגיסטי"]
 
 let cachedDictionary: SheetLogisticsItem[] | null = null
@@ -204,9 +204,23 @@ function isLogisticsDictionaryHeader(headerRow: string[]): boolean {
   const hasSku = normalized.some((h) => h.includes("מקט") || h.includes("sku"))
   const hasName = normalized.some((h) => h.includes("שם מוצר") || h.includes("קומקס"))
   const hasMediaOrCategory = normalized.some(
-    (h) => h.includes("imageurl") || h.includes("mediacode") || h.includes("קטגוריה לוגיסטית")
+    (h) =>
+      h.includes("imageurl") ||
+      h.includes("mediacode") ||
+      h.includes("קטגוריה לוגיסטית") ||
+      h.includes("יחידת מידה") ||
+      h.includes("מחיר נטו")
   )
-  return hasSku && (hasName || hasMediaOrCategory)
+  // בגיליון מילון_לוגיסט תא A1 עשוי להיות ריק (" "), ולכן זיהוי לפי שם מוצר + קטגוריה/מדיה/מחיר תקין גם ללא כותרת SKU מפורשת
+  return (hasSku && (hasName || hasMediaOrCategory)) || (hasName && hasMediaOrCategory)
+}
+
+function findLogisticsHeaderRowIndex(rows: string[][]): number {
+  const maxScan = Math.min(rows.length, 6)
+  for (let i = 0; i < maxScan; i++) {
+    if (isLogisticsDictionaryHeader(rows[i])) return i
+  }
+  return -1
 }
 
 interface ColumnMap {
@@ -309,11 +323,13 @@ export function sheetItemToCatalogProduct(item: SheetLogisticsItem): CatalogProd
 export function parseSheetRowsToItems(rows: string[][]): SheetLogisticsItem[] {
   if (!rows || rows.length < 2) return []
 
-  const colsMap = buildColumnMap(rows[0])
+  const detectedHeaderIdx = findLogisticsHeaderRowIndex(rows)
+  const headerIdx = detectedHeaderIdx >= 0 ? detectedHeaderIdx : 0
+  const colsMap = buildColumnMap(rows[headerIdx])
   const items: SheetLogisticsItem[] = []
   const seenSkus = new Set<string>()
 
-  for (let i = 1; i < rows.length; i++) {
+  for (let i = headerIdx + 1; i < rows.length; i++) {
     const row = rows[i]
     if (!row || row.length === 0) continue
 
@@ -431,14 +447,14 @@ export async function fetchSheetLogisticsDictionaryWithMeta(
   }
 
   const candidateUrls = [
-    `https://docs.google.com/spreadsheets/d/${LOGISTICS_SPREADSHEET_ID}/gviz/tq?tqx=out:csv&gid=${LOGISTICS_TAB_GID}`,
-    `https://docs.google.com/spreadsheets/d/${LOGISTICS_SPREADSHEET_ID}/export?format=csv&gid=${LOGISTICS_TAB_GID}`,
     ...LOGISTICS_TAB_NAMES.map(
       (name) =>
         `https://docs.google.com/spreadsheets/d/${LOGISTICS_SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(
           name
         )}`
     ),
+    `https://docs.google.com/spreadsheets/d/${LOGISTICS_SPREADSHEET_ID}/gviz/tq?tqx=out:csv&gid=${LOGISTICS_TAB_GID}`,
+    `https://docs.google.com/spreadsheets/d/${LOGISTICS_SPREADSHEET_ID}/export?format=csv&gid=${LOGISTICS_TAB_GID}`,
     `https://docs.google.com/spreadsheets/d/${LOGISTICS_SPREADSHEET_ID}/gviz/tq?tqx=out:csv&gid=${LOGISTICS_LEGACY_TAB_GID}`,
     `https://docs.google.com/spreadsheets/d/${LOGISTICS_SPREADSHEET_ID}/export?format=csv&gid=${LOGISTICS_LEGACY_TAB_GID}`,
   ]
@@ -470,12 +486,13 @@ export async function fetchSheetLogisticsDictionaryWithMeta(
       const rows = parseCsv(csvData)
       if (rows.length < 2) continue
 
-      if (!isLogisticsDictionaryHeader(rows[0])) {
+      const headerRowIdx = findLogisticsHeaderRowIndex(rows)
+      if (headerRowIdx === -1) {
         console.warn(`[SheetDictionary] Skipping unexpected tab header from ${exportUrl}:`, rows[0].slice(0, 5))
         continue
       }
 
-      const items = parseSheetRowsToItems(rows)
+      const items = parseSheetRowsToItems(rows.slice(headerRowIdx))
       if (items.length > 0) {
         const fetchedIso = new Date(now).toISOString()
         cachedDictionary = items

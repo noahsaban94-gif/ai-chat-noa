@@ -3,6 +3,7 @@ import { HISTORICAL_63_CLIENTS, findBestClientMatch, searchClients } from "@/lib
 import { TRAINING_PRODUCTS, findTrainingVideos } from "@/lib/training-videos"
 import { PRODUCT_MEDIA_CATALOG } from "@/lib/product-media"
 import { buildProductMediaPrompt, buildTargetedProductMediaSnippet } from "@/lib/product-media-server"
+import { searchSheetLogistics } from "@/lib/sheet-logistics-dictionary"
 import { sendOneSignalPush } from "@/lib/onesignal"
 import { classifyChatIntent } from "@/lib/intent-classifier"
 import {
@@ -733,6 +734,26 @@ async function getClientPastOrdersFromFirestore(comaxIdOrName: string) {
 async function matchCatalogFromFirestore(text: string) {
   if (!text) return []
   const lowerText = text.toLowerCase()
+
+  // 1. חיפוש חי במילון הלוגיסטי המלא מגוגל שיטס (2,180+ מק"טים)
+  try {
+    const liveSheet = await searchSheetLogistics(text, { limit: 5 })
+    if (liveSheet.items.length > 0) {
+      return liveSheet.items.map((item) => {
+        const depositStr = `${item.deposits || ""} ${item.depositsSecondary || ""}`
+        return {
+          sku: item.sku,
+          name: item.name,
+          category: item.category,
+          warehouse: item.warehouse || item.originWarehouse || undefined,
+          requiresBela: /בלה|60002/.test(depositStr),
+          requiresPallet: /משטח|60060|פקדון/.test(depositStr),
+        }
+      })
+    }
+  } catch {
+    // המשך ל-Firestore / גיבוי מקומי
+  }
 
   if (db) {
     try {

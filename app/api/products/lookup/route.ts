@@ -21,9 +21,8 @@ async function fetchViaOAuthToken(accessToken: string): Promise<SheetLogisticsIt
     const metadata = await getSpreadsheet(accessToken, DEFAULT_SPREADSHEET_ID)
     const matchedSheet = metadata.sheets?.find(
       (s) =>
-        s.sheetId === 1132613266 ||
-        s.sheetId === 769309855 ||
-        LOGISTICS_TAB_NAMES.includes(s.title || "")
+        LOGISTICS_TAB_NAMES.includes(s.title || "") ||
+        s.sheetId === 769309855
     )
     const targetTitle = matchedSheet?.title || "מילון_לוגיסט"
     const res = await readSheetValues(accessToken, DEFAULT_SPREADSHEET_ID, `'${targetTitle}'!A:Q`)
