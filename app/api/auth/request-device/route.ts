@@ -2,6 +2,7 @@ import { NextResponse } from "next/server"
 import { doc, getDoc, setDoc, serverTimestamp, Timestamp } from "firebase/firestore"
 import { db } from "@/lib/firebase-auth"
 import type { AuthorizedUser } from "@/lib/types/device-auth"
+import { requireApiAuth } from "@/lib/api-auth"
 
 function maskPhoneNumber(phone: string): string {
   if (!phone) return "***"
@@ -15,6 +16,9 @@ function maskPhoneNumber(phone: string): string {
 }
 
 export async function POST(req: Request) {
+  const authCheck = await requireApiAuth(req)
+  if (!authCheck.authorized) return authCheck.response
+
   try {
     const body = await req.json().catch(() => ({}))
     const { userId, deviceId, deviceModel } = body
@@ -76,35 +80,37 @@ export async function POST(req: Request) {
       createdAt: serverTimestamp(),
     })
 
-    // 4. שיגור Webhook ב-POST אל Make
-    const webhookUrl = "https://hook.eu1.make.com/j1kfxfn5y4goe1lud3dk1phkw4bkjvyr"
+    // 4. שיגור Webhook ב-POST אל Make (דרך משתנה סביבה בלבד)
+    const webhookUrl = process.env.SABAN_DEVICE_OTP_WEBHOOK_URL?.trim()
     const whatsappMessage = `🔐 קוד אישור מכשיר חדש ב-SabanOS: ${otpCode}. תוקף הקוד: 5 דקות.`
 
     let webhookDelivered = false
-    try {
-      const webhookResponse = await fetch(webhookUrl, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          requestId,
-          userId: userData.userId,
-          userName: userData.name,
-          userRole: userData.role,
-          phone: userData.phone,
-          newDeviceId: deviceId,
-          newDeviceModel: deviceModel || "מכשיר נוסף",
-          otpCode,
-          expiresAt: new Date(expiresAtMs).toISOString(),
-          whatsappMessage,
-          message: whatsappMessage,
-          timestamp: new Date().toISOString(),
-        }),
-      })
-      webhookDelivered = webhookResponse.ok
-    } catch (whErr) {
-      console.error("Error dispatching OTP webhook to Make:", whErr)
+    if (webhookUrl && /^https?:\/\//i.test(webhookUrl)) {
+      try {
+        const webhookResponse = await fetch(webhookUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            requestId,
+            userId: userData.userId,
+            userName: userData.name,
+            userRole: userData.role,
+            phone: userData.phone,
+            newDeviceId: deviceId,
+            newDeviceModel: deviceModel || "מכשיר נוסף",
+            otpCode,
+            expiresAt: new Date(expiresAtMs).toISOString(),
+            whatsappMessage,
+            message: whatsappMessage,
+            timestamp: new Date().toISOString(),
+          }),
+        })
+        webhookDelivered = webhookResponse.ok
+      } catch (whErr) {
+        console.error("Error dispatching OTP webhook:", whErr)
+      }
     }
 
     return NextResponse.json({
@@ -112,7 +118,6 @@ export async function POST(req: Request) {
       requestId,
       expiresAt: new Date(expiresAtMs).toISOString(),
       expiresInSeconds: 300,
-      phone: userData.phone,
       maskedPhone: maskPhoneNumber(userData.phone),
       userName: userData.name,
       webhookDelivered,

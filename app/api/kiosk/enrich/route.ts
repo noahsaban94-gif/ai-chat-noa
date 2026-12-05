@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { GoogleGenAI } from "@google/genai"
 import { doc, getDoc, setDoc, serverTimestamp } from "firebase/firestore"
 import { db } from "@/lib/firebase-auth"
+import { requireApiAuth } from "@/lib/api-auth"
 import { findSheetProduct } from "@/lib/sheet-logistics-dictionary"
 import { SABAN_FALLBACK_CATALOG } from "@/lib/saban-fallback-catalog"
 import {
@@ -151,6 +152,9 @@ async function syncSpecToAppsScript(spec: EnrichedTechnicalSpec): Promise<boolea
 }
 
 export async function POST(req: NextRequest) {
+  const authCheck = await requireApiAuth(req)
+  if (!authCheck.authorized) return authCheck.response
+
   try {
     const body = await req.json()
     const action = String(body.action || "enrich")

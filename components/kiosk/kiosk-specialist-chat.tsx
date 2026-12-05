@@ -9,6 +9,7 @@ import {
   sendKioskLiveMessage,
   type KioskChatMessage,
 } from "@/lib/kiosk-live-chat"
+import { getAuthHeaders } from "@/lib/firebase-auth"
 import type { CounterProductCard } from "@/lib/types/counter-coaching"
 
 interface KioskSpecialistChatProps {
@@ -103,9 +104,13 @@ export function KioskSpecialistChat({
       .join("\n")
 
     try {
+      const authHeaders = await getAuthHeaders()
       const res = await fetch("/api/whatsapp/send", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...authHeaders,
+        },
         body: JSON.stringify({
           phone: COUNTER_SPECIALIST_PHONE,
           text: contextLines,

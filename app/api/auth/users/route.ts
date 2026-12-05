@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server"
 import { getAllAuthorizedUsers, seedAuthorizedUsers } from "@/lib/seed-authorized-users"
+import { requireApiAuth } from "@/lib/api-auth"
 
 export async function GET(req: Request) {
+  const authCheck = await requireApiAuth(req)
+  if (!authCheck.authorized) return authCheck.response
+
   try {
     const url = new URL(req.url)
     const baseUrl = `${url.protocol}//${url.host}`
@@ -15,6 +19,9 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  const authCheck = await requireApiAuth(req)
+  if (!authCheck.authorized) return authCheck.response
+
   try {
     const url = new URL(req.url)
     const baseUrl = `${url.protocol}//${url.host}`

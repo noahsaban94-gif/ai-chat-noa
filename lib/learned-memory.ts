@@ -10,14 +10,7 @@ import {
   limit as firestoreLimit,
 } from "firebase/firestore"
 import { HISTORICAL_63_CLIENTS } from "./historical-clients"
-
-// הגדרות Firebase מחייבות וסביבת Node.js Server Runtime
-const firebaseConfig = {
-  projectId: "gen-lang-client-0128713331",
-  appId: "1:1091656935060:web:a7c1fba39af94a20fc3681",
-  apiKey: "AIzaSyDyK1mBNz5ynUw-YAY1qadVh1XQXHVLbqM",
-  authDomain: "gen-lang-client-0128713331.firebaseapp.com",
-}
+import firebaseConfig from "../firebase-applet-config.json"
 
 // אתחול עצמאי ומובטח של Firebase Client התואם סביבת Node.js (ללא שום תלות ב-window)
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig)

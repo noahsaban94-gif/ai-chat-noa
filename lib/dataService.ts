@@ -17,6 +17,7 @@ import type {
 } from "./types/counter-coaching"
 import type { KioskOrderItem } from "./kiosk-calculator"
 import { SABAN_FALLBACK_CATALOG } from "./saban-fallback-catalog"
+import { getAuthHeaders } from "./firebase-auth"
 import {
   NOTEBOOKLM_KNOWLEDGE_BASE,
   findNotebookLmKnowledgeBySkuOrName,
@@ -381,9 +382,13 @@ export async function resolveOrEnrichProductSpec(
     }
   }
 
+  const authHeaders = await getAuthHeaders()
   const res = await fetch("/api/kiosk/enrich", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...authHeaders,
+    },
     body: JSON.stringify({
       action: "enrich",
       sku: product.sku,
@@ -431,9 +436,13 @@ export async function approveAndPersistRepSpec(
   await saveCachedSpec(payloadSpec)
 
   try {
+    const authHeaders = await getAuthHeaders()
     const res = await fetch("/api/saban-dictionary", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...authHeaders,
+      },
       body: JSON.stringify({ spec: payloadSpec }),
     })
     const data = await res.json()

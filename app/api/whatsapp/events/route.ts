@@ -4,11 +4,15 @@ import {
   getRecentWhatsAppLiveMessages,
   type WhatsAppLiveMessage,
 } from "@/lib/whatsapp-bridge-service"
+import { requireApiAuth } from "@/lib/api-auth"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
 export async function GET(req: NextRequest) {
+  const authCheck = await requireApiAuth(req)
+  if (!authCheck.authorized) return authCheck.response
+
   const encoder = new TextEncoder()
 
   const stream = new ReadableStream({

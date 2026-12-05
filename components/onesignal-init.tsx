@@ -26,6 +26,9 @@ export function OneSignalInit() {
         return
       }
 
+      const oneSignalAppId = process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID?.trim()
+      if (!oneSignalAppId) return
+
       ;(window as unknown as { OneSignalDeferred?: unknown[] }).OneSignalDeferred =
         (window as unknown as { OneSignalDeferred?: unknown[] }).OneSignalDeferred || []
       const script = document.createElement("script")
@@ -37,7 +40,7 @@ export function OneSignalInit() {
         async function (OneSignal) {
           try {
             await OneSignal.init({
-              appId: "8f9c9417-530c-41e2-8a65-850d10758258",
+              appId: oneSignalAppId,
               allowLocalhostAsSecureOrigin: false,
               notifyButton: { enable: false },
             })

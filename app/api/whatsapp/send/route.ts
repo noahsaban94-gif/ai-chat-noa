@@ -4,11 +4,15 @@ import {
   addWhatsAppLiveMessage,
 } from "@/lib/whatsapp-bridge-service"
 import { saveMessage } from "@/lib/conversation-memory"
+import { requireApiAuth } from "@/lib/api-auth"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
 export async function POST(req: NextRequest) {
+  const authCheck = await requireApiAuth(req)
+  if (!authCheck.authorized) return authCheck.response
+
   try {
     const body = await req.json()
     const phone = String(body.phone || body.to || "").trim()

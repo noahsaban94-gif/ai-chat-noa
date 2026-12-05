@@ -25,9 +25,9 @@ import { Button } from "@/components/ui/button"
 import {
   getOrCreateDeviceId,
   detectDeviceModel,
-  getCurrentDeviceSession,
   handleDeviceActivation,
 } from "@/lib/device-auth"
+import { getAuthHeaders } from "@/lib/firebase-auth"
 import type { DeviceSession } from "@/lib/types/device-auth"
 import type { SeedResultItem } from "@/lib/seed-authorized-users"
 
@@ -64,10 +64,16 @@ export function DeviceAuthModal({
   const fetchUsers = async () => {
     setIsLoadingUsers(true)
     try {
-      const res = await fetch("/api/auth/users")
-      const data = await res.json()
-      if (data.success && Array.isArray(data.users)) {
+      const authHeaders = await getAuthHeaders()
+      const res = await fetch("/api/auth/users", { headers: authHeaders })
+      const data = await res.json().catch(() => ({}))
+      if (res.ok && data.success && Array.isArray(data.users)) {
         setUsersList(data.users)
+      } else if (res.status === 401 || res.status === 403) {
+        setStatusMessage({
+          text: "נדרש אימות משתמש מורשה לצפייה ברשימת המכשירים וטוקני ההפעלה.",
+          type: "error",
+        })
       }
     } catch (e) {
       console.error("Failed to load users:", e)
@@ -129,17 +135,26 @@ export function DeviceAuthModal({
     }
     setIsLoadingUsers(true)
     try {
+      const authHeaders = await getAuthHeaders()
       const res = await fetch("/api/auth/users", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...authHeaders,
+        },
         body: JSON.stringify({ forceReset: true }),
       })
-      const data = await res.json()
-      if (data.success) {
+      const data = await res.json().catch(() => ({}))
+      if (res.ok && data.success) {
         setUsersList(data.users)
         setStatusMessage({
           text: "טוקני ההפעלה אופסו מחדש בהצלחה. קישורים חדשים הופקו.",
           type: "success",
+        })
+      } else if (res.status === 401 || res.status === 403) {
+        setStatusMessage({
+          text: "נדרשת הרשאת מנהל מאומתת לאיפוס טוקנים.",
+          type: "error",
         })
       }
     } catch (e) {

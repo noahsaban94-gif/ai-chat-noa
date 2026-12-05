@@ -26,14 +26,14 @@ export interface OneSignalPushResult {
 }
 
 export async function sendOneSignalPush(params: OneSignalPushParams): Promise<OneSignalPushResult> {
-  const appId = params.appId || process.env.ONESIGNAL_APP_ID || "8f9c9417-530c-41e2-8a65-850d10758258"
-  const rawApiKey = params.apiKey || process.env.ONESIGNAL_REST_API_KEY || "os_v2_app_r6ojif2tbra6fctfqugra5mcld3qwaxp2lgevdvazqtnecdbnlkd5ooualhui4dlke7nv6lvug4qhquicjd2e3jmkkpsk72lv3wz5cy"
+  const appId = params.appId || process.env.ONESIGNAL_APP_ID?.trim()
+  const rawApiKey = params.apiKey || process.env.ONESIGNAL_REST_API_KEY?.trim()
 
-  if (!rawApiKey) {
+  if (!appId || !rawApiKey) {
     return {
       success: false,
-      status: 400,
-      error: "OneSignal REST API key is missing. Please define ONESIGNAL_REST_API_KEY.",
+      status: 500,
+      error: "OneSignal credentials are not configured. Define ONESIGNAL_APP_ID and ONESIGNAL_REST_API_KEY.",
     }
   }
 
@@ -156,9 +156,14 @@ export async function pushToOneSignal(params: {
   url?: string
 }): Promise<{ success: boolean; error?: string; notificationId?: string; recipients?: number }> {
   try {
+    const { getAuthHeaders } = await import("./firebase-auth")
+    const authHeaders = await getAuthHeaders()
     const res = await fetch("/api/onesignal/notify", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...authHeaders,
+      },
       body: JSON.stringify(params),
     })
     const data = await res.json().catch(() => null)

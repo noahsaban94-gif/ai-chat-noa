@@ -27,6 +27,7 @@ import {
   detectDeviceModel,
   saveDeviceSession,
 } from "@/lib/device-auth"
+import { getAuthHeaders } from "@/lib/firebase-auth"
 import type { DeviceSession } from "@/lib/types/device-auth"
 
 interface DevicePairingModalProps {
@@ -91,9 +92,13 @@ export function DevicePairingModal({
       const currentDeviceId = deviceId || getOrCreateDeviceId()
       const currentDeviceModel = deviceModel || detectDeviceModel()
 
+      const authHeaders = await getAuthHeaders()
       const res = await fetch("/api/auth/request-device", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...authHeaders,
+        },
         body: JSON.stringify({
           userId: userId || "user_rami_masarweh",
           deviceId: currentDeviceId,
@@ -139,9 +144,13 @@ export function DevicePairingModal({
 
     try {
       const currentDeviceId = deviceId || getOrCreateDeviceId()
+      const authHeaders = await getAuthHeaders()
       const res = await fetch("/api/auth/verify-device", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...authHeaders,
+        },
         body: JSON.stringify({
           userId: userId || "user_rami_masarweh",
           deviceId: currentDeviceId,

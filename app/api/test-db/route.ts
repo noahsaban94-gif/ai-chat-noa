@@ -5,16 +5,20 @@ import {
   getActiveLearnedKnowledge,
   ensureLearnedKnowledgeBootstrapped,
 } from "@/lib/learned-memory"
+import { requireApiAuth } from "@/lib/api-auth"
 import { collection, getDocs, query, limit } from "firebase/firestore"
 
 export const dynamic = "force-dynamic"
 
-export async function GET() {
+export async function POST(req: Request) {
+  const authCheck = await requireApiAuth(req)
+  if (!authCheck.authorized) return authCheck.response
+
   const timestamp = new Date().toISOString()
   const testRule = `בדיקת אימות חיבור ישיר ל-Firestore בענן (Node.js Server) - ${timestamp}`
 
   try {
-    console.log("🧪 [GET /api/test-db] מתחיל בדיקת אימות כתיבה וקריאה ל-Firestore...")
+    console.log("🧪 [POST /api/test-db] מתחיל בדיקת אימות כתיבה וקריאה ל-Firestore...")
 
     // 1. אתחול ראשוני (Bootstrapping) במידת הצורך
     await ensureLearnedKnowledgeBootstrapped()
@@ -38,7 +42,7 @@ export async function GET() {
     // 4. שליפת כללים פעילים מעוצבים
     const activeRulesFormatted = await getActiveLearnedKnowledge(10)
 
-    console.log(`✅ [GET /api/test-db] הבדיקה הושלמה בהצלחה! נשמר מסמך: ${testDocId}, נשלפו ${documents.length} מסמכים.`)
+    console.log(`✅ [POST /api/test-db] הבדיקה הושלמה בהצלחה! נשמר מסמך: ${testDocId}, נשלפו ${documents.length} מסמכים.`)
 
     return NextResponse.json({
       success: true,
@@ -49,15 +53,16 @@ export async function GET() {
       activeRulesFormatted,
       serverTimestamp: timestamp,
     })
-  } catch (error: any) {
-    console.error("❌ [GET /api/test-db] שגיאה קריטית בבדיקת חיבור Firestore:", error)
+  } catch (error: unknown) {
+    const errMsg = error instanceof Error ? error.message : String(error)
+    const errCode = (error as { code?: string })?.code
+    console.error("❌ [POST /api/test-db] שגיאה קריטית בבדיקת חיבור Firestore:", errMsg)
 
     return NextResponse.json(
       {
         success: false,
-        error: error?.message || String(error),
-        code: error?.code,
-        details: error?.stack || "No stack trace available",
+        error: errMsg,
+        code: errCode,
         serverTimestamp: timestamp,
       },
       { status: 500 }

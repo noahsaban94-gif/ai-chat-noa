@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { doc, getDoc, setDoc, serverTimestamp } from "firebase/firestore"
 import { db } from "@/lib/firebase-auth"
+import { requireApiAuth } from "@/lib/api-auth"
 import {
   fetchSheetLogisticsDictionary,
   scoreLogisticsItem,
@@ -476,6 +477,9 @@ export async function GET(req: NextRequest) {
  * שמירת השלמות מפרט / משקלים / צריכה למ"ר חזרה ל-SABAN_APPS_SCRIPT_URL + Firestore
  */
 export async function POST(req: NextRequest) {
+  const authCheck = await requireApiAuth(req)
+  if (!authCheck.authorized) return authCheck.response
+
   try {
     const body = await req.json()
     const rawSpec = (body.spec || body) as Partial<EnrichedTechnicalSpec> | undefined

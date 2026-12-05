@@ -1259,8 +1259,8 @@ ${catalogMatches.map((c) => `- מק"ט: **${c.sku}** | מוצר: ${c.name} \vert
     // Handle OneSignal push requests directly if requested
     let oneSignalStatusNote = ""
     if (/onesignal|דחיפת התראה|התראה למערכת/i.test(latestUserMessage)) {
-      const appId = process.env.ONESIGNAL_APP_ID || "8f9c9417-530c-41e2-8a65-850d10758258"
-      const apiKey = process.env.ONESIGNAL_REST_API_KEY
+      const appId = process.env.ONESIGNAL_APP_ID?.trim()
+      const apiKey = process.env.ONESIGNAL_REST_API_KEY?.trim()
       try {
         const pushResult = await sendOneSignalPush({
           appId,
@@ -1918,8 +1918,12 @@ ${matchedClientPrompt}
           controller.close()
         }
 
-        // 🔔 דחיפת התראה אוטומטית ל-OneSignal בסיום מענה נועה
-        if (fullGeneratedText.trim()) {
+        // 🔔 דחיפת התראה אוטומטית ל-OneSignal בסיום מענה נועה (רק כאשר מוגדר בשרת)
+        if (
+          fullGeneratedText.trim() &&
+          process.env.ONESIGNAL_APP_ID &&
+          process.env.ONESIGNAL_REST_API_KEY
+        ) {
           sendOneSignalPush({
             title: "נועה AI ❤️ | ח. סבן חומרי בניין",
             message: fullGeneratedText.trim(),

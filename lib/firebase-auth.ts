@@ -75,6 +75,17 @@ export const setAccessToken = (token: string | null) => {
   cachedAccessToken = token
 }
 
+export const getAuthHeaders = async (): Promise<Record<string, string>> => {
+  try {
+    const currentUser = auth?.currentUser
+    if (!currentUser) return {}
+    const idToken = await currentUser.getIdToken()
+    return idToken ? { Authorization: `Bearer ${idToken}` } : {}
+  } catch {
+    return {}
+  }
+}
+
 export const logout = async () => {
   await signOut(auth)
   cachedAccessToken = null
