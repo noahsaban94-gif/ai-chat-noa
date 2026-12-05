@@ -19,8 +19,6 @@ export const SABAN_FALLBACK_CATALOG: SheetLogisticsItem[] = [
     listPrice: 285,
     discountPercent: 10,
     netPrice: 256.5,
-    youtubeUrl: "https://www.youtube.com/watch?v=Zc2g0QcE6Xw",
-    videoUrl: "https://www.youtube.com/watch?v=Zc2g0QcE6Xw",
     techUrl: "https://isr.sika.com/he/construction/waterproofing/cementitious-waterproofing/sikatop-seal-107.html",
     technicalInfo:
       "ציפוי איטום צמנטי-פולימרי דו-רכיבי גמיש. צריכה כ-1.5 ק״ג למ״ר לשכבה (מומלץ 2 שכבות צולבות).",
@@ -39,8 +37,6 @@ export const SABAN_FALLBACK_CATALOG: SheetLogisticsItem[] = [
     listPrice: 38,
     discountPercent: 10,
     netPrice: 34.2,
-    youtubeUrl: "https://www.youtube.com/watch?v=f0bA8rY9r3w",
-    videoUrl: "https://www.youtube.com/watch?v=f0bA8rY9r3w",
     technicalInfo:
       "מסטיק פוליאוריטני גמיש לאיטום תפרי התפשטות, רולקות והדבקה אלסטית.",
   },
@@ -58,8 +54,6 @@ export const SABAN_FALLBACK_CATALOG: SheetLogisticsItem[] = [
     listPrice: 49,
     discountPercent: 10,
     netPrice: 44.1,
-    youtubeUrl: "https://www.youtube.com/watch?v=QkE9W6bA7v8",
-    videoUrl: "https://www.youtube.com/watch?v=QkE9W6bA7v8",
     technicalInfo:
       "דבק צמנטי משופר להדבקת אריחי גרניט פורצלן וקרמיקה בפנים ובחוץ. צריכה ~4.5 ק״ג/מ״ר.",
   },
@@ -110,8 +104,6 @@ export const SABAN_FALLBACK_CATALOG: SheetLogisticsItem[] = [
     listPrice: 54,
     discountPercent: 10,
     netPrice: 48.6,
-    youtubeUrl: "https://www.youtube.com/watch?v=N4k3bZ8yY6w",
-    videoUrl: "https://www.youtube.com/watch?v=N4k3bZ8yY6w",
     technicalInfo: "טיח תרמי/מיישר לקירות חוץ ופנים. צריכה ממוצעת ~14 ק״ג למ״ר לעובי 1 ס״מ.",
   },
   {
@@ -202,8 +194,6 @@ export const SABAN_FALLBACK_CATALOG: SheetLogisticsItem[] = [
     listPrice: 195,
     discountPercent: 5,
     netPrice: 185.25,
-    youtubeUrl: "https://www.youtube.com/watch?v=d_Z9xK6aT8w",
-    videoUrl: "https://www.youtube.com/watch?v=d_Z9xK6aT8w",
     technicalInfo: "רשת זיון תקנית (כ-12 מ״ר ברוטו; יש לחשב ~15% לחפיפות).",
   },
 ]

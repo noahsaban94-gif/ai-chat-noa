@@ -184,6 +184,11 @@ export function listenToActiveKioskSessions(
         callback(sessions)
       },
       (err) => {
+        const code = (err as { code?: string })?.code
+        if (code === "permission-denied") {
+          callback([])
+          return
+        }
         console.warn("[KioskLiveChat] Failed listening to active kiosk sessions:", err.message)
       }
     )

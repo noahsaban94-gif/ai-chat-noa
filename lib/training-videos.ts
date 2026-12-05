@@ -4,9 +4,9 @@ export interface TrainingProduct {
   category: "איטום" | "גבס ובנייה יבשה" | "בטיחות מנוף ושינוע" | "דבקים וריצוף" | "בטון וברזל"
   sku?: string
   keywords: string[]
-  youtubeUrl: string
-  videoId: string
-  videoTitle: string
+  youtubeUrl?: string
+  videoId?: string
+  videoTitle?: string
   duration?: string
   description: string
   keyTechnicalSteps: string[]
@@ -80,8 +80,6 @@ export const TRAINING_PRODUCTS: TrainingProduct[] = [
       "איטום קירות",
       "רשת אינטרגלס",
     ],
-    youtubeUrl: "https://www.youtube.com/watch?v=Zc2g0QcE6Xw",
-    videoId: "Zc2g0QcE6Xw",
     videoTitle: "יישום איטום צמנטי דו-רכיבי SikaTop Seal-107 - הדרכה טכנית מלאה",
     duration: "4:20",
     description: "ציפוי צמנטי פולימרי דו-רכיבי גמיש לאיטום והגנה על משטחי בטון, מרפסות, חדרי רחצה ומאגרי מים.",
@@ -112,8 +110,6 @@ export const TRAINING_PRODUCTS: TrainingProduct[] = [
       "איטום פנלים",
       "סיקה פלקס",
     ],
-    youtubeUrl: "https://www.youtube.com/watch?v=f0bA8rY9r3w",
-    videoId: "f0bA8rY9r3w",
     videoTitle: "אופן יישום מסטיק איטום פוליאוריטני Sikaflex-11 FC+",
     duration: "3:15",
     description: "חומר איטום והדבקה גמיש ורב-תכליתי על בסיס פוליאוריטן, מתאים לחיבורי בטון, אלומיניום, עץ ופח.",
@@ -148,8 +144,6 @@ export const TRAINING_PRODUCTS: TrainingProduct[] = [
       "סרט שריון",
       "בידוד צמר סלעים",
     ],
-    youtubeUrl: "https://www.youtube.com/watch?v=rC2cQe2R8vE",
-    videoId: "rC2cQe2R8vE",
     videoTitle: "מדריך שלב-אחר-שלב: בניית מחיצת גבס מקצועית וקיבוע ניצבים ומסלולים",
     duration: "6:45",
     description: "מדריך שלם לבניית מחיצת גבס יבשה: שרטוט תוואי, התקנת מסלולים, העמדת ניצבים, פריסת בידוד וסגירה בלוחות.",
@@ -182,8 +176,6 @@ export const TRAINING_PRODUCTS: TrainingProduct[] = [
       "בטיחות פריקה",
       "רדיוס הנפה",
     ],
-    youtubeUrl: "https://www.youtube.com/watch?v=7uK8wX9aP6k",
-    videoId: "7uK8wX9aP6k",
     videoTitle: "בטיחות בעבודת מנוף להובלה ושינוע חומרי בניין באתרי בנייה",
     duration: "5:10",
     description: "כללי ברזל לסדרנים ונהגי מנוף של ח. סבן: פריסת רגליים מייצבות, בדיקת עומסים, שמירת מרחק מקווי מתח ושימוש נכון ברתמות ובמזלג.",
@@ -216,8 +208,6 @@ export const TRAINING_PRODUCTS: TrainingProduct[] = [
       "כרמית מיסטר פיקס",
       "גרניט פורצלן",
     ],
-    youtubeUrl: "https://www.youtube.com/watch?v=QkE9W6bA7v8",
-    videoId: "QkE9W6bA7v8",
     videoTitle: "הדרכה מעשית: יישום נכון של דבק קרמיקה וגרניט פורצלן C2TE",
     duration: "4:50",
     description: "דבק צמנטי משופר לפולימרים (C2TE-S1) להדבקת גרניט פורצלן, קרמיקה ופסיפס על קירות ורצפות פנים וחוץ.",
@@ -247,8 +237,6 @@ export const TRAINING_PRODUCTS: TrainingProduct[] = [
       "סרגלי מתכת",
       "שפכטל חוץ",
     ],
-    youtubeUrl: "https://www.youtube.com/watch?v=N4k3bZ8yY6w",
-    videoId: "N4k3bZ8yY6w",
     videoTitle: "אופן יישום שכבות טיח: הרבצה צמנטית, סרגלי גובה וטיח תרמי מבודד",
     duration: "5:35",
     description: "מערכת טיח תלת-שכבתית לבידוד תרמי של מעטפת המבנה: שכבת הרבצה 720, טיח תרמי ושכבת גמר צבעונית.",
@@ -279,8 +267,6 @@ export const TRAINING_PRODUCTS: TrainingProduct[] = [
       "חוט קשירה",
       "ברזל מצולע",
     ],
-    youtubeUrl: "https://www.youtube.com/watch?v=d_Z9xK6aT8w",
-    videoId: "d_Z9xK6aT8w",
     videoTitle: "עקרונות הנחת רשתות מרותכות, קוביות מרווח וקשירת ברזל לפני יציקה",
     duration: "4:40",
     description: "הנחיות קריטיות להנחת זיון ברזל: חפיפת רשתות (לפחות 2 עיניים), שימוש בקוביות בטון לשמירת כיסוי מינימלי, וקשירה יציבה.",

@@ -211,7 +211,7 @@ export async function resolveProductMedia(sku: string): Promise<ResolvedProductM
     const trainingMatch = TRAINING_PRODUCTS.find(
       (p) => p.sku?.toLowerCase() === cleanSku || p.keywords.some((k) => k.toLowerCase() === cleanSku)
     )
-    if (trainingMatch) {
+    if (trainingMatch?.youtubeUrl) {
       youtubeUrl = trainingMatch.youtubeUrl
     } else if (cleanSku === "112260") {
       youtubeUrl = "https://www.youtube.com/watch?v=6B0Ih74mpkk"

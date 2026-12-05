@@ -199,6 +199,50 @@
         }
       },
       "required": ["rule", "category", "learnedFrom", "isActive"]
+    },
+    "KioskSession": {
+      "title": "KioskSession",
+      "description": "Live customer-to-specialist chat session initiated from a branch kiosk",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "description": "Kiosk chat session ID" },
+        "ticketCode": { "type": "string", "description": "Customer counter ticket code" },
+        "customerName": { "type": "string", "description": "Customer name" },
+        "customerPhone": { "type": "string", "description": "Optional phone number" },
+        "activeProductSku": { "type": "string", "description": "Product SKU being discussed" },
+        "activeProductName": { "type": "string", "description": "Product name being discussed" },
+        "lastMessageText": { "type": "string", "description": "Latest message preview" },
+        "lastSenderRole": { "type": "string", "enum": ["customer", "specialist"] },
+        "status": { "type": "string", "enum": ["waiting_specialist", "active", "resolved"] }
+      },
+      "required": ["sessionId", "ticketCode", "customerName", "status"]
+    },
+    "KioskMessage": {
+      "title": "KioskMessage",
+      "description": "Message inside a live kiosk chat session",
+      "type": "object",
+      "properties": {
+        "senderRole": { "type": "string", "enum": ["customer", "specialist"] },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "productSku": { "type": "string" },
+        "productName": { "type": "string" }
+      },
+      "required": ["senderRole", "senderName", "text"]
+    },
+    "KioskEnrichedSpec": {
+      "title": "KioskEnrichedSpec",
+      "description": "Cached and rep-approved technical datasheet for a Saban SKU",
+      "type": "object",
+      "properties": {
+        "sku": { "type": "string" },
+        "productName": { "type": "string" },
+        "manufacturer": { "type": "string" },
+        "coverageKgPerSqm": { "type": "number" },
+        "coverageSqmPerUnit": { "type": "number" },
+        "approvedByRep": { "type": "boolean" }
+      },
+      "required": ["sku", "productName"]
     }
   },
   "firestore": {
@@ -225,6 +269,18 @@
     "/learned_knowledge/{factId}": {
       "schema": "LearnedKnowledge",
       "description": "Persistent learned knowledge and autonomous facts from Rami"
+    },
+    "/kiosk_sessions/{sessionId}": {
+      "schema": "KioskSession",
+      "description": "Live kiosk customer support sessions"
+    },
+    "/kiosk_sessions/{sessionId}/messages/{messageId}": {
+      "schema": "KioskMessage",
+      "description": "Messages within a live kiosk customer support session"
+    },
+    "/kiosk_enriched_specs/{sku}": {
+      "schema": "KioskEnrichedSpec",
+      "description": "Cached and rep-approved technical datasheets per SKU"
     }
   }
 }
