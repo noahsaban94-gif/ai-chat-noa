@@ -50,7 +50,7 @@ export interface ProductRecord {
   /** Pallet and deposit specifications */
   deposits?: string
   /** Weight in kilograms per unit */
-  weightKg?: number
+  weightKg?: number | null
   /** Default dispatch warehouse */
   warehouse?: string
   /** Default assigned driver or vehicle */
@@ -58,8 +58,10 @@ export interface ProductRecord {
   /** List price before discount (₪) */
   listPrice?: number | null
   /** Discount percentage (%) */
-  discountPercent?: number | null
-  /** Net price before VAT (₪) */
+  discountPercent?: number | string | null
+  /** Net price before VAT (₪) — primary display price */
+  netPriceBeforeVat?: number | null
+  /** Net price before VAT alias (₪) */
   netPrice?: number | null
   /** Origin warehouse (מחסן מוצא) */
   originWarehouse?: string
@@ -165,12 +167,13 @@ function mapSheetItemToProductRecord(item: SheetLogisticsItem): ProductRecord {
     unit: item.unit || undefined,
     keywords: item.keywords || undefined,
     deposits: item.deposits || undefined,
-    weightKg: item.weightKg ?? 0,
+    weightKg: item.weightKg ?? null,
     warehouse: item.warehouse || undefined,
     driver: item.driver || undefined,
     listPrice: item.listPrice ?? null,
     discountPercent: item.discountPercent ?? null,
-    netPrice: item.netPrice ?? null,
+    netPriceBeforeVat: item.netPriceBeforeVat ?? item.netPrice ?? null,
+    netPrice: item.netPriceBeforeVat ?? item.netPrice ?? null,
     originWarehouse: item.originWarehouse || undefined,
     depositsSecondary: item.depositsSecondary || undefined,
     mediaCode: item.mediaCode || undefined,
@@ -257,12 +260,31 @@ export async function fetchProductDataFromScript(
                 unit: item.unit || item["יחידת מידה"],
                 keywords: item.keywords || item["סלנג ומילות מפתח לנרמול AI"],
                 deposits: item.deposits || item["סיווג וחישוב פקדונות"],
-                weightKg: Number(item.weightKg || item["משקל יח' (ק\"ג)"] || 0),
+                weightKg:
+                  item.weightKg != null && item.weightKg !== ""
+                    ? Number(item.weightKg)
+                    : item["משקל יח' (ק\"ג)"] != null && item["משקל יח' (ק\"ג)"] !== ""
+                    ? Number(item["משקל יח' (ק\"ג)"])
+                    : null,
                 warehouse: item.warehouse || item["מחסן מקור ברירת מחדל"],
                 driver: item.driver || item["שיוך נהג ומשאית ברירת מחדל"],
-                listPrice: item.listPrice != null ? Number(item.listPrice) : null,
-                discountPercent: item.discountPercent != null ? Number(item.discountPercent) : null,
-                netPrice: item.netPrice != null ? Number(item.netPrice) : null,
+                listPrice: item.listPrice != null && item.listPrice !== "" ? Number(item.listPrice) : null,
+                discountPercent:
+                  item.discountPercent != null && item.discountPercent !== ""
+                    ? item.discountPercent
+                    : null,
+                netPriceBeforeVat:
+                  item.netPriceBeforeVat != null && item.netPriceBeforeVat !== ""
+                    ? Number(item.netPriceBeforeVat)
+                    : item.netPrice != null && item.netPrice !== ""
+                    ? Number(item.netPrice)
+                    : null,
+                netPrice:
+                  item.netPriceBeforeVat != null && item.netPriceBeforeVat !== ""
+                    ? Number(item.netPriceBeforeVat)
+                    : item.netPrice != null && item.netPrice !== ""
+                    ? Number(item.netPrice)
+                    : null,
                 originWarehouse: item.originWarehouse || item["מחסן מוצא"],
                 mediaCode: item.mediaCode,
                 imageUrl,

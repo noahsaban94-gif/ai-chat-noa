@@ -3,10 +3,18 @@ import { doc, getDoc, setDoc, serverTimestamp } from "firebase/firestore"
 import { db } from "@/lib/firebase-auth"
 import { requireApiAuth } from "@/lib/api-auth"
 import {
-  fetchSheetLogisticsDictionary,
+  fetchSheetLogisticsDictionaryWithMeta,
   scoreLogisticsItem,
+  sheetItemToCatalogProduct,
   type SheetLogisticsItem,
 } from "@/lib/sheet-logistics-dictionary"
+import {
+  CatalogResponseSchema,
+  type CatalogProduct,
+  type CatalogSource,
+  parseCatalogDiscount,
+  parseCatalogNumber,
+} from "@/lib/catalog-schema"
 import { buildExpandedCounterQuery } from "@/lib/logistics-dict.server"
 import { findTrainingVideos } from "@/lib/training-videos"
 import { findMatchingPresentations } from "@/lib/presentation-library"
@@ -31,52 +39,75 @@ export const dynamic = "force-dynamic"
 const APPS_SCRIPT_CACHE_TTL_MS = 60 * 1000
 let cachedAppsScriptItems: SheetLogisticsItem[] | null = null
 let cachedAppsScriptTs = 0
+let cachedAppsScriptIso = ""
 
 function normalizeExternalRowToItem(raw: Record<string, unknown>): SheetLogisticsItem | null {
-  const sku = String(raw.sku ?? raw.SKU ?? raw["מק״ט"] ?? raw["מקט"] ?? "").trim()
-  const name = String(raw.name ?? raw.productName ?? raw["שם מוצר"] ?? "").trim()
-  if (!sku && !name) return null
+  const sku = String(raw.sku ?? raw.SKU ?? raw["מק״ט ראשי (SKU)"] ?? raw["מק״ט"] ?? raw["מקט"] ?? "").trim()
+  const name = String(raw.productName ?? raw.name ?? raw["שם מוצר רשמי (קומקס)"] ?? raw["שם מוצר"] ?? "").trim()
+  if (!sku || !name) return null
 
-  const parseNum = (v: unknown): number | null => {
-    if (typeof v === "number" && Number.isFinite(v)) return v
-    if (typeof v === "string") {
-      const n = Number(v.replace(/[₪%,\s]/g, ""))
-      return Number.isFinite(n) ? n : null
-    }
-    return null
-  }
+  const netPriceBeforeVat = parseCatalogNumber(
+    raw.netPriceBeforeVat ?? raw.netPrice ?? raw["מחיר נטו לפני מע״מ (₪)"] ?? raw["מחיר נטו לפני מע״מ"] ?? raw["מחיר נטו"]
+  )
 
   return {
-    sku: sku || name.slice(0, 12),
-    name: name || `מוצר ${sku}`,
-    category: String(raw.category ?? raw["קטגוריה"] ?? "חומרי בניין").trim(),
-    unit: String(raw.unit ?? raw["יחידת מידה"] ?? "יח׳").trim(),
-    keywords: String(raw.keywords ?? raw["מילות מפתח"] ?? "").trim(),
-    deposits: String(raw.deposits ?? "ללא").trim(),
-    weightKg: parseNum(raw.weightKg ?? raw.packageWeightKg ?? raw["משקל"]) ?? 0,
-    warehouse: String(raw.warehouse ?? raw["מחסן"] ?? "סניף סבן").trim(),
-    driver: String(raw.driver ?? "").trim(),
-    listPrice: parseNum(raw.listPrice),
-    discountPercent: parseNum(raw.discountPercent),
-    netPrice: parseNum(raw.netPrice),
-    mediaCode: raw.mediaCode ? String(raw.mediaCode) : undefined,
-    imageUrl: raw.imageUrl ? String(raw.imageUrl) : undefined,
-    videoUrl: raw.videoUrl ? String(raw.videoUrl) : undefined,
-    youtubeUrl: raw.youtubeUrl ? String(raw.youtubeUrl) : undefined,
-    techUrl: raw.techUrl ? String(raw.techUrl) : undefined,
-    technicalInfo: raw.technicalInfo ? String(raw.technicalInfo) : undefined,
+    sku,
+    name,
+    category: String(raw.category ?? raw["קטגוריה לוגיסטית"] ?? raw["קטגוריה"] ?? "חומרי בניין").trim() || "חומרי בניין",
+    unit: String(raw.unit ?? raw["יחידת מידה"] ?? "יח׳").trim() || "יח׳",
+    keywords: String(raw.keywords ?? raw["סלנג ומילות מפתח לנרמול AI"] ?? raw["מילות מפתח"] ?? "").trim(),
+    deposits: String(raw.depositInfo ?? raw.deposits ?? raw["סיווג וחישוב פקדונות"] ?? "").trim(),
+    weightKg: parseCatalogNumber(raw.weightKg ?? raw.packageWeightKg ?? raw["משקל יח' (ק\"ג)"] ?? raw["משקל"]),
+    warehouse: String(raw.defaultWarehouse ?? raw.warehouse ?? raw["מחסן מקור ברירת מחדל"] ?? raw["מחסן"] ?? "").trim(),
+    driver: String(raw.defaultDriver ?? raw.driver ?? raw["שיוך נהג ומשאית ברירת מחדל"] ?? "").trim(),
+    listPrice: parseCatalogNumber(raw.listPrice ?? raw["מחיר מחירון (₪)"] ?? raw["מחיר מחירון"]),
+    discountPercent: parseCatalogDiscount(raw.discountPercent ?? raw["אחוז הנחה (%)"] ?? raw["אחוז הנחה"]),
+    netPrice: netPriceBeforeVat,
+    netPriceBeforeVat,
+    originWarehouse:
+      raw.originWarehouse != null
+        ? String(raw.originWarehouse).trim() || undefined
+        : raw["מחסן מוצא"] != null
+        ? String(raw["מחסן מוצא"]).trim() || undefined
+        : undefined,
+    depositsSecondary:
+      raw.depositInfoSecondary != null
+        ? String(raw.depositInfoSecondary).trim() || undefined
+        : raw.depositsSecondary != null
+        ? String(raw.depositsSecondary).trim() || undefined
+        : undefined,
+    mediaCode: raw.mediaCode ? String(raw.mediaCode).trim() : undefined,
+    imageUrl: raw.imageUrl ? String(raw.imageUrl).trim() : undefined,
+    videoUrl: raw.videoUrl ? String(raw.videoUrl).trim() : undefined,
+    youtubeUrl: raw.youtubeUrl ? String(raw.youtubeUrl).trim() : undefined,
+    techUrl: raw.techUrl ? String(raw.techUrl).trim() : undefined,
+    technicalInfo: raw.technicalInfo ? String(raw.technicalInfo).trim() : undefined,
   }
 }
 
-async function fetchFromSabanAppsScript(): Promise<SheetLogisticsItem[] | null> {
+async function fetchFromSabanAppsScript(): Promise<{
+  items: SheetLogisticsItem[]
+  source: "apps_script" | "cache"
+  fetchedAt: string
+  isStale: boolean
+} | null> {
   const scriptUrl = process.env.SABAN_APPS_SCRIPT_URL?.trim()
   if (!scriptUrl || !/^https?:\/\//i.test(scriptUrl)) {
     return null
   }
 
   const now = Date.now()
-  if (cachedAppsScriptItems && cachedAppsScriptItems.length > 0 && now - cachedAppsScriptTs < APPS_SCRIPT_CACHE_TTL_MS) {
-    return cachedAppsScriptItems
+  if (
+    cachedAppsScriptItems &&
+    cachedAppsScriptItems.length > 0 &&
+    now - cachedAppsScriptTs < APPS_SCRIPT_CACHE_TTL_MS
+  ) {
+    return {
+      items: cachedAppsScriptItems,
+      source: "cache",
+      fetchedAt: cachedAppsScriptIso || new Date(cachedAppsScriptTs).toISOString(),
+      isStale: false,
+    }
   }
 
   try {
@@ -95,6 +126,14 @@ async function fetchFromSabanAppsScript(): Promise<SheetLogisticsItem[] | null> 
 
     if (!res.ok) {
       console.warn(`[SabanDictionaryAPI] SABAN_APPS_SCRIPT_URL returned HTTP ${res.status}`)
+      if (cachedAppsScriptItems && cachedAppsScriptItems.length > 0) {
+        return {
+          items: cachedAppsScriptItems,
+          source: "cache",
+          fetchedAt: cachedAppsScriptIso || new Date(cachedAppsScriptTs || now).toISOString(),
+          isStale: true,
+        }
+      }
       return null
     }
 
@@ -115,12 +154,28 @@ async function fetchFromSabanAppsScript(): Promise<SheetLogisticsItem[] | null> 
       .filter((item): item is SheetLogisticsItem => Boolean(item))
 
     if (parsed.length > 0) {
+      const fetchedIso = new Date(now).toISOString()
       cachedAppsScriptItems = parsed
       cachedAppsScriptTs = now
-      return parsed
+      cachedAppsScriptIso = fetchedIso
+      return {
+        items: parsed,
+        source: "apps_script",
+        fetchedAt: fetchedIso,
+        isStale: false,
+      }
     }
   } catch (err) {
     console.warn("[SabanDictionaryAPI] Error fetching SABAN_APPS_SCRIPT_URL, using fallback:", err)
+  }
+
+  if (cachedAppsScriptItems && cachedAppsScriptItems.length > 0) {
+    return {
+      items: cachedAppsScriptItems,
+      source: "cache",
+      fetchedAt: cachedAppsScriptIso || new Date(cachedAppsScriptTs || now).toISOString(),
+      isStale: true,
+    }
   }
 
   return null
@@ -133,7 +188,7 @@ function mergeWithNotebookLmCatalog(baseItems: SheetLogisticsItem[]): SheetLogis
     if (!nlm) return it
     return {
       ...it,
-      weightKg: it.weightKg || nlm.packageWeightKg || 0,
+      weightKg: it.weightKg ?? nlm.packageWeightKg ?? null,
       technicalInfo:
         it.technicalInfo ||
         [
@@ -157,41 +212,60 @@ function mergeWithNotebookLmCatalog(baseItems: SheetLogisticsItem[]): SheetLogis
 
 async function loadUnifiedCatalog(): Promise<{
   items: SheetLogisticsItem[]
-  source: "apps_script" | "google_sheet" | "local_fallback"
+  source: CatalogSource
+  fetchedAt: string
+  isStale: boolean
 }> {
   // 1. נסה דרך משתנה הסביבה היחיד SABAN_APPS_SCRIPT_URL
-  const scriptItems = await fetchFromSabanAppsScript()
-  if (scriptItems && scriptItems.length > 0) {
-    return { items: mergeWithNotebookLmCatalog(scriptItems), source: "apps_script" }
+  const scriptRes = await fetchFromSabanAppsScript()
+  if (scriptRes && scriptRes.items.length > 0) {
+    return {
+      items: mergeWithNotebookLmCatalog(scriptRes.items),
+      source: scriptRes.source,
+      fetchedAt: scriptRes.fetchedAt,
+      isStale: scriptRes.isStale,
+    }
   }
 
-  // 2. נסה דרך גיליון המילון הלוגיסטי המחובר (Fallback ראשון)
+  // 2. נסה דרך גיליון המילון הלוגיסטי המחובר (מילון_לוגיסט gid=1132613266)
   try {
-    const sheetItems = await fetchSheetLogisticsDictionary()
-    if (sheetItems && sheetItems.length > 0) {
-      return { items: mergeWithNotebookLmCatalog(sheetItems), source: "google_sheet" }
+    const sheetRes = await fetchSheetLogisticsDictionaryWithMeta()
+    if (sheetRes.items.length > 0) {
+      return {
+        items: mergeWithNotebookLmCatalog(sheetRes.items),
+        source: sheetRes.source,
+        fetchedAt: sheetRes.fetchedAt,
+        isStale: sheetRes.isStale,
+      }
     }
   } catch (err) {
     console.warn("[SabanDictionaryAPI] Google Sheet CSV unavailable, falling back to local JSON:", err)
   }
 
-  // 3. מערך JSON מקומי מוכן מראש (Fallback מובטח — לעולם לא מפיל את האפליקציה)
-  return { items: mergeWithNotebookLmCatalog(SABAN_FALLBACK_CATALOG), source: "local_fallback" }
+  // 3. מערך JSON מקומי מוכן מראש (Fallback מובטח — מסומן כ-stale)
+  return {
+    items: mergeWithNotebookLmCatalog(SABAN_FALLBACK_CATALOG),
+    source: "fallback",
+    fetchedAt: new Date().toISOString(),
+    isStale: true,
+  }
 }
 
 function mapToProductCard(item: SheetLogisticsItem, sourceLabel: string): CounterProductCard {
+  const netPriceBeforeVat = item.netPriceBeforeVat ?? item.netPrice ?? null
   return {
     sku: item.sku,
     name: item.name,
     category: item.category,
     unit: item.unit,
-    weightKg: item.weightKg || undefined,
+    weightKg: item.weightKg ?? null,
     warehouse: item.warehouse || undefined,
     originWarehouse: item.originWarehouse || undefined,
     deposits: item.deposits || item.depositsSecondary || undefined,
     listPrice: item.listPrice ?? null,
     discountPercent: item.discountPercent ?? null,
-    netPrice: item.netPrice ?? null,
+    netPriceBeforeVat,
+    netPrice: netPriceBeforeVat,
     mediaCode: item.mediaCode || undefined,
     imageUrl: item.imageUrl || undefined,
     videoUrl: item.videoUrl || item.youtubeUrl || undefined,
@@ -338,12 +412,16 @@ export async function GET(req: NextRequest) {
     const limit = Math.max(1, Math.min(48, parseInt(sp.get("limit") || "18", 10) || 18))
     const offset = Math.max(0, parseInt(sp.get("offset") || "0", 10) || 0)
 
-    const { items: pool, source } = await loadUnifiedCatalog()
+    const { items: pool, source, fetchedAt, isStale } = await loadUnifiedCatalog()
     const sourceLabel =
       source === "apps_script"
         ? "סבן Apps Script (חי)"
-        : source === "google_sheet"
+        : source === "sheet"
         ? "מילון לוגיסטי (גיליון סבן)"
+        : source === "cache"
+        ? isStale
+          ? "מילון לוגיסטי (מטמון לא עדכני)"
+          : "מילון לוגיסטי (מטמון מהיר)"
         : "מילון סבן מקומי (Fallback)"
 
     // שליפת כרטיס מוצר בודד לפי מק״ט
@@ -357,10 +435,15 @@ export async function GET(req: NextRequest) {
         ) || null
 
       if (!found) {
-        return NextResponse.json(
-          { success: false, error: `מק״ט ${sku} לא נמצא במילון הלוגיסטי של סבן` },
-          { status: 404 }
-        )
+        const notFoundPayload = CatalogResponseSchema.parse({
+          success: false,
+          source,
+          fetchedAt,
+          isStale,
+          products: [],
+          error: `מק״ט ${sku} לא נמצא במילון הלוגיסטי של סבן`,
+        })
+        return NextResponse.json(notFoundPayload, { status: 404 })
       }
 
       const complementary = findComplementaryFromPool([found], pool, 5)
@@ -388,10 +471,20 @@ export async function GET(req: NextRequest) {
         }
       }
 
-      return NextResponse.json({
+      const singleContractProduct = sheetItemToCatalogProduct(found)
+      const contractEnvelope = CatalogResponseSchema.parse({
         success: true,
         source,
-        product: mapToProductCard(found, sourceLabel),
+        fetchedAt,
+        isStale,
+        products: singleContractProduct ? [singleContractProduct] : [],
+      })
+
+      const card = mapToProductCard(found, sourceLabel)
+      return NextResponse.json({
+        ...contractEnvelope,
+        product: card,
+        productCards: [card],
         enrichedSpec: cachedEnrichment,
         ...dossier,
       })
@@ -427,43 +520,64 @@ export async function GET(req: NextRequest) {
           (x.imageUrl ? 4 : 0) +
           (x.techUrl || x.technicalInfo ? 3 : 0) +
           (x.videoUrl || x.youtubeUrl ? 3 : 0) +
-          (x.netPrice != null || x.listPrice != null ? 2 : 0)
+          ((x.netPriceBeforeVat ?? x.netPrice) != null || x.listPrice != null ? 2 : 0)
         return rank(b) - rank(a)
       })
     }
 
     const paged = filtered.slice(offset, offset + limit)
-    const products = paged.map((it) => mapToProductCard(it, sourceLabel))
+    const productCards = paged.map((it) => mapToProductCard(it, sourceLabel))
+    const contractProducts = paged
+      .map(sheetItemToCatalogProduct)
+      .filter((p): p is CatalogProduct => Boolean(p))
+
+    const contractEnvelope = CatalogResponseSchema.parse({
+      success: true,
+      source,
+      fetchedAt,
+      isStale,
+      products: contractProducts,
+    })
 
     const topPrimary = paged.slice(0, 3)
     const complementary = topPrimary.length > 0 ? findComplementaryFromPool(topPrimary, pool, 4) : []
     const dossier = buildDossierForItems(topPrimary, complementary, query)
 
     return NextResponse.json({
-      success: true,
-      source,
+      ...contractEnvelope,
       query,
       category,
       total: filtered.length,
       totalCatalogCount: pool.length,
       categories,
-      products,
+      productCards,
       ...dossier,
     })
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err)
     console.error("[API /saban-dictionary GET] Unexpected fallback triggered:", msg)
-    // Fallback חירום כדי שהאפליקציה לעולם לא תיפול
-    const products = SABAN_FALLBACK_CATALOG.map((it) =>
+    const fetchedAt = new Date().toISOString()
+    const fallbackProducts = SABAN_FALLBACK_CATALOG.map(sheetItemToCatalogProduct).filter(
+      (p): p is CatalogProduct => Boolean(p)
+    )
+    const fallbackCards = SABAN_FALLBACK_CATALOG.map((it) =>
       mapToProductCard(it, "מילון סבן מקומי (Fallback)")
     )
-    return NextResponse.json({
+
+    const contractEnvelope = CatalogResponseSchema.parse({
       success: true,
-      source: "local_fallback",
-      total: products.length,
-      totalCatalogCount: products.length,
-      categories: Array.from(new Set(products.map((p) => p.category))),
-      products,
+      source: "fallback",
+      fetchedAt,
+      isStale: true,
+      products: fallbackProducts,
+    })
+
+    return NextResponse.json({
+      ...contractEnvelope,
+      total: fallbackProducts.length,
+      totalCatalogCount: fallbackProducts.length,
+      categories: Array.from(new Set(fallbackProducts.map((p) => p.category))),
+      productCards: fallbackCards,
       specs: [],
       videos: [],
       presentations: [],

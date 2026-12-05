@@ -8,9 +8,12 @@ import {
 } from "@/lib/product-data-service"
 import {
   LOGISTICS_TAB_NAMES,
+  fetchSheetLogisticsDictionaryWithMeta,
   parseSheetRowsToItems,
+  sheetItemToCatalogProduct,
   type SheetLogisticsItem,
 } from "@/lib/sheet-logistics-dictionary"
+import { CatalogResponseSchema, type CatalogProduct } from "@/lib/catalog-schema"
 import { getSpreadsheet, readSheetValues } from "@/lib/google-sheets"
 
 async function fetchViaOAuthToken(accessToken: string): Promise<SheetLogisticsItem[] | null> {
@@ -18,6 +21,7 @@ async function fetchViaOAuthToken(accessToken: string): Promise<SheetLogisticsIt
     const metadata = await getSpreadsheet(accessToken, DEFAULT_SPREADSHEET_ID)
     const matchedSheet = metadata.sheets?.find(
       (s) =>
+        s.sheetId === 1132613266 ||
         s.sheetId === 769309855 ||
         LOGISTICS_TAB_NAMES.includes(s.title || "")
     )
@@ -107,11 +111,22 @@ export async function GET(req: NextRequest) {
           const categories = Array.from(new Set(oauthItems.map((i) => i.category).filter(Boolean))).sort((a, b) =>
             a.localeCompare(b, "he")
           )
-          return NextResponse.json({
+          const pagedOauth = filtered.slice(offset, offset + limit)
+          const contractProducts = pagedOauth
+            .map(sheetItemToCatalogProduct)
+            .filter((p): p is CatalogProduct => Boolean(p))
+          const contractEnvelope = CatalogResponseSchema.parse({
             success: true,
-            source: "google_sheets_oauth",
+            source: "sheet",
+            fetchedAt: new Date().toISOString(),
+            isStale: false,
+            products: contractProducts,
+          })
+
+          return NextResponse.json({
+            ...contractEnvelope,
             spreadsheetId: DEFAULT_SPREADSHEET_ID,
-            items: filtered.slice(offset, offset + limit),
+            items: pagedOauth,
             total: filtered.length,
             totalCatalogCount: oauthItems.length,
             categories,
@@ -119,19 +134,31 @@ export async function GET(req: NextRequest) {
         }
       }
 
-      const searchResult = await searchSheetLogistics(query || "", {
-        category,
-        hasPriceOnly,
-        hasVideoOnly,
-        hasImageOnly,
-        limit,
-        offset,
-        forceRefresh: refresh,
+      const [sheetMeta, searchResult] = await Promise.all([
+        fetchSheetLogisticsDictionaryWithMeta(refresh),
+        searchSheetLogistics(query || "", {
+          category,
+          hasPriceOnly,
+          hasVideoOnly,
+          hasImageOnly,
+          limit,
+          offset,
+          forceRefresh: refresh,
+        }),
+      ])
+      const contractProducts = searchResult.items
+        .map(sheetItemToCatalogProduct)
+        .filter((p): p is CatalogProduct => Boolean(p))
+      const contractEnvelope = CatalogResponseSchema.parse({
+        success: true,
+        source: sheetMeta.source,
+        fetchedAt: sheetMeta.fetchedAt,
+        isStale: sheetMeta.isStale,
+        products: contractProducts,
       })
 
       return NextResponse.json({
-        success: true,
-        source: "google_sheet",
+        ...contractEnvelope,
         spreadsheetId: DEFAULT_SPREADSHEET_ID,
         ...searchResult,
       })

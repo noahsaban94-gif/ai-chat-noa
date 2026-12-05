@@ -25,18 +25,20 @@ import type {
 } from "./types/counter-coaching"
 
 function mapToProductCard(item: SheetLogisticsItem, sourceLabel: string): CounterProductCard {
+  const netPriceBeforeVat = item.netPriceBeforeVat ?? item.netPrice ?? null
   return {
     sku: item.sku,
     name: item.name,
     category: item.category,
     unit: item.unit,
-    weightKg: item.weightKg || undefined,
+    weightKg: item.weightKg ?? null,
     warehouse: item.warehouse || undefined,
     originWarehouse: item.originWarehouse || undefined,
     deposits: item.deposits || item.depositsSecondary || undefined,
     listPrice: item.listPrice ?? null,
     discountPercent: item.discountPercent ?? null,
-    netPrice: item.netPrice ?? null,
+    netPriceBeforeVat,
+    netPrice: netPriceBeforeVat,
     mediaCode: item.mediaCode || undefined,
     imageUrl: item.imageUrl || undefined,
     videoUrl: item.videoUrl || item.youtubeUrl || undefined,

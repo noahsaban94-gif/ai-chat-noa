@@ -4,6 +4,7 @@ import { doc, getDoc, setDoc, serverTimestamp } from "firebase/firestore"
 import { db } from "@/lib/firebase-auth"
 import { requireApiAuth } from "@/lib/api-auth"
 import { findSheetProduct } from "@/lib/sheet-logistics-dictionary"
+import { parseCatalogNumber } from "@/lib/catalog-schema"
 import { SABAN_FALLBACK_CATALOG } from "@/lib/saban-fallback-catalog"
 import {
   findNotebookLmKnowledgeBySkuOrName,
@@ -99,7 +100,11 @@ async function resolveVerifiedCatalogProduct(sku: string) {
               name: String(rec.name ?? rec.productName ?? rec["שם מוצר"] ?? rowSku).trim(),
               category: String(rec.category ?? rec["קטגוריה"] ?? "חומרי בניין").trim(),
               unit: String(rec.unit ?? rec["יחידת מידה"] ?? "יח׳").trim(),
-              weightKg: Number(rec.weightKg ?? rec.packageWeightKg ?? 0) || 0,
+              keywords: String(rec.keywords ?? "").trim(),
+              deposits: String(rec.deposits ?? "").trim(),
+              warehouse: String(rec.warehouse ?? "").trim(),
+              driver: String(rec.driver ?? "").trim(),
+              weightKg: parseCatalogNumber(rec.weightKg ?? rec.packageWeightKg),
               technicalInfo: rec.technicalInfo ? String(rec.technicalInfo) : undefined,
               techUrl: rec.techUrl ? String(rec.techUrl) : undefined,
             }

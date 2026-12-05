@@ -265,7 +265,7 @@ function formatSheetProductDetails(item: SheetLogisticsItem, resolvedPrimaryUrl?
   const parts: string[] = [
     `- **מק״ט ראשי (SKU):** ${item.sku}${item.mediaCode ? ` | **mediaCode:** ${item.mediaCode}` : ""}`,
     `- **שם מוצר רשמי (קומקס):** ${item.name}`,
-    `- **קטגוריה לוגיסטית:** ${item.category || "לא צוין"} | **יחידת מידה:** ${item.unit || "יח'"} | **משקל יח':** ${item.weightKg || 0} ק"ג`,
+    `- **קטגוריה לוגיסטית:** ${item.category || "לא צוין"} | **יחידת מידה:** ${item.unit || "יח'"} | **משקל יח':** ${item.weightKg != null ? `${item.weightKg} ק"ג` : "לא צוין"}`,
   ]
 
   const warehouses: string[] = []
@@ -391,7 +391,7 @@ export async function buildTargetedProductMediaSnippet(userMessage: string): Pro
         unit: "יח'",
         keywords: "",
         deposits: "",
-        weightKg: 0,
+        weightKg: null,
         warehouse: "",
         driver: "",
         imageUrl: resolved.primaryUrl,

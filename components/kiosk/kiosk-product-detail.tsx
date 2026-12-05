@@ -250,7 +250,7 @@ export function KioskProductDetail({
     [product, effectiveAreaSqm, coats, wastePercent, complementaryProducts, enrichedSpec]
   )
 
-  const displayPrice = product.netPrice ?? product.listPrice ?? null
+  const displayPrice = product.netPriceBeforeVat ?? product.netPrice ?? product.listPrice ?? null
 
   const substratePrepSteps = useMemo(() => {
     if (enrichedSpec?.substratePrep?.length) return enrichedSpec.substratePrep
@@ -307,7 +307,8 @@ export function KioskProductDetail({
         unit: product.unit || "אריזה",
         quantity: calculation.primaryUnits,
         weightKg: calculation.primaryUnitWeightKg,
-        netPrice: product.netPrice,
+        netPriceBeforeVat: product.netPriceBeforeVat ?? product.netPrice ?? null,
+        netPrice: product.netPriceBeforeVat ?? product.netPrice ?? null,
         listPrice: product.listPrice,
         techUrl: product.techUrl,
         calculatedForSqm: effectiveAreaSqm,
@@ -325,7 +326,8 @@ export function KioskProductDetail({
             unit: comp.product.unit || "יח׳",
             quantity: comp.recommendedUnits,
             weightKg: comp.unitWeightKg,
-            netPrice: comp.product.netPrice,
+            netPriceBeforeVat: comp.product.netPriceBeforeVat ?? comp.product.netPrice ?? null,
+            netPrice: comp.product.netPriceBeforeVat ?? comp.product.netPrice ?? null,
             listPrice: comp.product.listPrice,
             techUrl: comp.product.techUrl,
             calculatedForSqm: effectiveAreaSqm,

@@ -11,13 +11,14 @@ export interface CounterProductCard {
   name: string
   category: string
   unit: string
-  weightKg?: number
+  weightKg?: number | null
   warehouse?: string
   originWarehouse?: string
   deposits?: string
   listPrice?: number | null
-  discountPercent?: number | null
+  discountPercent?: number | string | null
   netPrice?: number | null
+  netPriceBeforeVat?: number | null
   mediaCode?: string
   imageUrl?: string
   videoUrl?: string

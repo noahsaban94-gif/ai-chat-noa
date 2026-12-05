@@ -1,11 +1,11 @@
 /**
  * lib/sheet-logistics-dictionary.ts
  *
- * חיבור וסנכרון ישיר של נועה AI לגיליון מלאי המוצרים (מילון_לוגיסטי):
+ * חיבור וסנכרון ישיר של נועה AI לגיליון מלאי המוצרים (מילון_לוגיסט):
  * Spreadsheet ID: 1FsLseQrKbIj_AvlE6-dW4J12Gr88P3uaoFVBjEcUjsw
- * Tab: מילון_לוגיסטי (gid=769309855 / מילון_לוגיסט)
+ * Sheet name: מילון_לוגיסט (gid=1132613266)
  *
- * כולל כל 17 העמודות הרשמיות:
+ * Data Contract (גרסה 1.0) — 16 העמודות הרשמיות לפי סדר:
  * 0.  מק״ט ראשי (SKU)
  * 1.  שם מוצר רשמי (קומקס)
  * 2.  קטגוריה לוגיסטית
@@ -17,13 +17,22 @@
  * 8.  שיוך נהג ומשאית ברירת מחדל
  * 9.  מחיר מחירון (₪)
  * 10. אחוז הנחה (%)
- * 11. מחיר נטו לפני מע״מ (₪)
+ * 11. מחיר נטו לפני מע״מ (₪) ← המחיר העיקרי להצגה
  * 12. מחסן מוצא
- * 13. סיווג וחישוב פקדונות (משני)
+ * 13. סיווג וחישוב פקדונות (שני)
  * 14. mediaCode
  * 15. imageUrl
- * 16. videoUrl
+ * 16. videoUrl (אופציונלי מורחב)
  */
+
+import {
+  CatalogProductSchema,
+  type CatalogProduct,
+  type CatalogSource,
+  normalizeCatalogImageUrl,
+  parseCatalogDiscount,
+  parseCatalogNumber,
+} from "./catalog-schema"
 
 export interface SheetLogisticsItem {
   sku: string
@@ -32,12 +41,13 @@ export interface SheetLogisticsItem {
   unit: string
   keywords: string
   deposits: string
-  weightKg: number
+  weightKg: number | null
   warehouse: string
   driver: string
   listPrice?: number | null
-  discountPercent?: number | null
+  discountPercent?: number | string | null
   netPrice?: number | null
+  netPriceBeforeVat?: number | null
   originWarehouse?: string
   depositsSecondary?: string
   mediaCode?: string
@@ -49,12 +59,21 @@ export interface SheetLogisticsItem {
   productImageColJ?: string
 }
 
+export interface SheetLogisticsFetchResult {
+  items: SheetLogisticsItem[]
+  source: CatalogSource
+  fetchedAt: string
+  isStale: boolean
+}
+
 export const LOGISTICS_SPREADSHEET_ID = "1FsLseQrKbIj_AvlE6-dW4J12Gr88P3uaoFVBjEcUjsw"
-export const LOGISTICS_TAB_GID = "769309855"
-export const LOGISTICS_TAB_NAMES = ["מילון_לוגיסטי", "מילון_לוגיסט"]
+export const LOGISTICS_TAB_GID = "1132613266"
+export const LOGISTICS_LEGACY_TAB_GID = "769309855"
+export const LOGISTICS_TAB_NAMES = ["מילון_לוגיסט", "מילון_לוגיסטי"]
 
 let cachedDictionary: SheetLogisticsItem[] | null = null
 let lastFetchTime = 0
+let lastFetchedAtIso = ""
 const CACHE_TTL_MS = 60 * 1000 // מטמון חי של דקה אחת
 
 /**
@@ -120,12 +139,11 @@ function normalizeHeaderText(header?: string): string {
 }
 
 function parseNumericCell(value?: string): number | null {
-  const cleaned = cleanCell(value)
-    .replace(/[₪%,\s]/g, "")
-    .trim()
-  if (!cleaned) return null
-  const num = Number(cleaned)
-  return Number.isFinite(num) ? num : null
+  return parseCatalogNumber(value)
+}
+
+function parseDiscountCell(value?: string): number | string | null {
+  return parseCatalogDiscount(value)
 }
 
 /**
@@ -226,18 +244,27 @@ function buildColumnMap(headerRow: string[]): ColumnMap {
 
   return {
     sku: findIdx((h) => h.includes("מקט ראשי") || h.includes("sku") || h.includes("מקט"), 0),
-    name: findIdx((h) => h.includes("שם מוצר"), 1),
+    name: findIdx((h) => h.includes("שם מוצר") || h.includes("קומקס"), 1),
     category: findIdx((h) => h.includes("קטגוריה"), 2),
     unit: findIdx((h) => h.includes("יחידת מידה"), 3),
     keywords: findIdx((h) => h.includes("סלנג") || h.includes("מילות מפתח"), 4),
     deposits: depositsPrimaryIdx,
     weightKg: findIdx((h) => h.includes("משקל"), 6),
-    warehouse: findIdx((h) => h.includes("מחסן מקור") || h.includes("ברירת מחדל"), 7),
+    warehouse: findIdx(
+      (h) => h.includes("מחסן מקור") || (h.includes("מחסן") && h.includes("ברירת מחדל")),
+      7
+    ),
     driver: findIdx((h) => h.includes("נהג") || h.includes("משאית"), 8),
     listPrice: findIdx((h) => h.includes("מחירון"), 9),
     discountPercent: findIdx((h) => h.includes("הנחה"), 10),
-    netPrice: findIdx((h) => h.includes("מחיר נטו") || h.includes("לפני מעמ"), 11),
-    originWarehouse: findIdx((h) => h === "מחסן מוצא" || (h.includes("מחסן מוצא") && !h.includes("ברירת")), 12),
+    netPrice: findIdx(
+      (h) => h.includes("מחיר נטו") || h.includes("נטו לפני מעמ") || h.includes("לפני מעמ"),
+      11
+    ),
+    originWarehouse: findIdx(
+      (h) => h === "מחסן מוצא" || (h.includes("מחסן מוצא") && !h.includes("מקור")),
+      12
+    ),
     depositsSecondary: depositsSecondaryIdx !== -1 ? depositsSecondaryIdx : 13,
     mediaCode: findIdx((h) => h === "mediacode" || h.includes("mediacode"), 14),
     imageUrl: findIdx((h) => h === "imageurl" || h === "תמונה" || h.includes("imageurl"), 15),
@@ -248,34 +275,67 @@ function buildColumnMap(headerRow: string[]): ColumnMap {
   }
 }
 
+export function sheetItemToCatalogProduct(item: SheetLogisticsItem): CatalogProduct | null {
+  const sku = cleanCell(item.sku)
+  const productName = cleanCell(item.name)
+  if (!sku || !productName) return null
+
+  const candidate = {
+    sku,
+    productName,
+    category: cleanCell(item.category) || "חומרי בניין",
+    unit: cleanCell(item.unit) || "יח'",
+    keywords: cleanCell(item.keywords),
+    depositInfo: cleanCell(item.deposits) || null,
+    weightKg: parseCatalogNumber(item.weightKg),
+    defaultWarehouse: cleanCell(item.warehouse) || null,
+    defaultDriver: cleanCell(item.driver) || null,
+    listPrice: parseCatalogNumber(item.listPrice),
+    discountPercent: parseCatalogDiscount(item.discountPercent),
+    netPriceBeforeVat: parseCatalogNumber(item.netPriceBeforeVat ?? item.netPrice),
+    originWarehouse: cleanCell(item.originWarehouse) || null,
+    depositInfoSecondary: cleanCell(item.depositsSecondary) || null,
+    mediaCode: cleanCell(item.mediaCode) || null,
+    imageUrl: normalizeCatalogImageUrl(item.imageUrl),
+  }
+
+  const parsed = CatalogProductSchema.safeParse(candidate)
+  return parsed.success ? parsed.data : null
+}
+
 /**
- * מפרק מטריצת שורות (מ-CSV או Google Sheets API v4) לרשימת מוצרים מובנית
+ * מפרק מטריצת שורות (מ-CSV או Google Sheets API v4) לרשימת מוצרים מובנית לפי Data Contract v1.0
  */
 export function parseSheetRowsToItems(rows: string[][]): SheetLogisticsItem[] {
   if (!rows || rows.length < 2) return []
 
   const colsMap = buildColumnMap(rows[0])
   const items: SheetLogisticsItem[] = []
+  const seenSkus = new Set<string>()
 
   for (let i = 1; i < rows.length; i++) {
     const row = rows[i]
     if (!row || row.length === 0) continue
 
     const sku = cleanCell(row[colsMap.sku])
-    if (!sku) continue
-
     const name = cleanCell(row[colsMap.name])
-    const category = cleanCell(row[colsMap.category])
-    const unit = cleanCell(row[colsMap.unit])
+    if (!sku || !name) continue
+
+    const skuKey = sku.toLowerCase()
+    if (seenSkus.has(skuKey)) continue
+    seenSkus.add(skuKey)
+
+    const category = cleanCell(row[colsMap.category]) || "חומרי בניין"
+    const unit = cleanCell(row[colsMap.unit]) || "יח'"
     const keywords = cleanCell(row[colsMap.keywords])
     const deposits = cleanCell(row[colsMap.deposits])
-    const weightKg = parseNumericCell(row[colsMap.weightKg]) ?? 0
+    const weightKg = parseNumericCell(row[colsMap.weightKg])
     const warehouse = cleanCell(row[colsMap.warehouse])
     const driver = cleanCell(row[colsMap.driver])
 
     const listPrice = parseNumericCell(row[colsMap.listPrice])
-    const discountPercent = parseNumericCell(row[colsMap.discountPercent])
-    const netPrice = parseNumericCell(row[colsMap.netPrice])
+    const discountPercent = parseDiscountCell(row[colsMap.discountPercent])
+    const netPriceBeforeVat = parseNumericCell(row[colsMap.netPrice])
     const originWarehouse = cleanCell(row[colsMap.originWarehouse])
     const depositsSecondary = cleanCell(row[colsMap.depositsSecondary])
     const mediaCode = cleanCell(row[colsMap.mediaCode])
@@ -333,7 +393,8 @@ export function parseSheetRowsToItems(rows: string[][]): SheetLogisticsItem[] {
       driver,
       listPrice,
       discountPercent,
-      netPrice,
+      netPrice: netPriceBeforeVat,
+      netPriceBeforeVat,
       originWarehouse: originWarehouse || undefined,
       depositsSecondary: depositsSecondary || undefined,
       mediaCode: mediaCode || undefined,
@@ -349,12 +410,24 @@ export function parseSheetRowsToItems(rows: string[][]): SheetLogisticsItem[] {
 }
 
 /**
- * שולף ומעדכן את המילון הלוגיסטי מגיליון מלאי המוצרים
+ * שולף ומעדכן את המילון הלוגיסטי מגיליון מלאי המוצרים כולל מטא-דאטה של מקור ועדכניות (stale/cache)
  */
-export async function fetchSheetLogisticsDictionary(forceRefresh = false): Promise<SheetLogisticsItem[]> {
+export async function fetchSheetLogisticsDictionaryWithMeta(
+  forceRefresh = false
+): Promise<SheetLogisticsFetchResult> {
   const now = Date.now()
-  if (!forceRefresh && cachedDictionary && cachedDictionary.length > 0 && now - lastFetchTime < CACHE_TTL_MS) {
-    return cachedDictionary
+  if (
+    !forceRefresh &&
+    cachedDictionary &&
+    cachedDictionary.length > 0 &&
+    now - lastFetchTime < CACHE_TTL_MS
+  ) {
+    return {
+      items: cachedDictionary,
+      source: "cache",
+      fetchedAt: lastFetchedAtIso || new Date(lastFetchTime).toISOString(),
+      isStale: false,
+    }
   }
 
   const candidateUrls = [
@@ -366,6 +439,8 @@ export async function fetchSheetLogisticsDictionary(forceRefresh = false): Promi
           name
         )}`
     ),
+    `https://docs.google.com/spreadsheets/d/${LOGISTICS_SPREADSHEET_ID}/gviz/tq?tqx=out:csv&gid=${LOGISTICS_LEGACY_TAB_GID}`,
+    `https://docs.google.com/spreadsheets/d/${LOGISTICS_SPREADSHEET_ID}/export?format=csv&gid=${LOGISTICS_LEGACY_TAB_GID}`,
   ]
 
   for (const exportUrl of candidateUrls) {
@@ -402,21 +477,51 @@ export async function fetchSheetLogisticsDictionary(forceRefresh = false): Promi
 
       const items = parseSheetRowsToItems(rows)
       if (items.length > 0) {
+        const fetchedIso = new Date(now).toISOString()
         cachedDictionary = items
         lastFetchTime = now
-        return items
+        lastFetchedAtIso = fetchedIso
+        return {
+          items,
+          source: "sheet",
+          fetchedAt: fetchedIso,
+          isStale: false,
+        }
       }
     } catch (err) {
       console.warn(`[SheetDictionary] Error fetching ${exportUrl}:`, err)
     }
   }
 
-  return cachedDictionary || []
+  if (cachedDictionary && cachedDictionary.length > 0) {
+    return {
+      items: cachedDictionary,
+      source: "cache",
+      fetchedAt: lastFetchedAtIso || new Date(lastFetchTime || now).toISOString(),
+      isStale: true,
+    }
+  }
+
+  return {
+    items: [],
+    source: "fallback",
+    fetchedAt: new Date(now).toISOString(),
+    isStale: true,
+  }
+}
+
+/**
+ * שולף ומעדכן את המילון הלוגיסטי מגיליון מלאי המוצרים
+ */
+export async function fetchSheetLogisticsDictionary(forceRefresh = false): Promise<SheetLogisticsItem[]> {
+  const result = await fetchSheetLogisticsDictionaryWithMeta(forceRefresh)
+  return result.items
 }
 
 export function clearSheetLogisticsCache(): void {
   cachedDictionary = null
   lastFetchTime = 0
+  lastFetchedAtIso = ""
 }
 
 /**

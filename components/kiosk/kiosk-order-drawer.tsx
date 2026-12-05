@@ -114,7 +114,7 @@ export function KioskOrderDrawer({
   const estimatedTotal = useMemo(() => {
     let total = 0
     items.forEach((it) => {
-      const p = it.netPrice ?? it.listPrice ?? 0
+      const p = it.netPriceBeforeVat ?? it.netPrice ?? it.listPrice ?? 0
       if (p > 0) total += p * it.quantity
     })
     return total
@@ -255,8 +255,8 @@ export function KioskOrderDrawer({
                 </div>
 
                 {items.map((item) => {
-                  const unitPrice = item.netPrice ?? item.listPrice ?? null
-                  const rowWeightKg = Math.round(((item.weightKg || 10) * item.quantity) * 10) / 10
+                  const unitPrice = item.netPriceBeforeVat ?? item.netPrice ?? item.listPrice ?? null
+                  const rowWeightKg = Math.round(((item.weightKg ?? 10) * item.quantity) * 10) / 10
                   return (
                     <div
                       key={item.sku}

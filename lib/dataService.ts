@@ -19,6 +19,11 @@ import type { KioskOrderItem } from "./kiosk-calculator"
 import { SABAN_FALLBACK_CATALOG } from "./saban-fallback-catalog"
 import { getAuthHeaders } from "./firebase-auth"
 import {
+  CatalogResponseSchema,
+  type CatalogProduct,
+  type CatalogSource,
+} from "./catalog-schema"
+import {
   NOTEBOOKLM_KNOWLEDGE_BASE,
   findNotebookLmKnowledgeBySkuOrName,
   notebookLmToLogisticsItem,
@@ -70,6 +75,9 @@ export interface CachedSearchPayload {
   categories: string[]
   totalCatalogCount: number
   source: CacheSourceType
+  apiSource?: CatalogSource
+  fetchedAt?: string
+  isStale?: boolean
   cachedAt: string
 }
 
@@ -148,12 +156,37 @@ function isFreshIsoDate(iso?: string): boolean {
   return Date.now() - ts < CACHE_MAX_AGE_MS
 }
 
+function mapCatalogProductToCard(
+  item: CatalogProduct,
+  sourceLabel = "מילון לוגיסטי (גיליון סבן)"
+): CounterProductCard {
+  const netPriceBeforeVat = item.netPriceBeforeVat ?? null
+  return {
+    sku: item.sku,
+    name: item.productName,
+    category: item.category,
+    unit: item.unit,
+    weightKg: item.weightKg ?? null,
+    warehouse: item.defaultWarehouse ?? undefined,
+    originWarehouse: item.originWarehouse ?? undefined,
+    deposits: item.depositInfo ?? item.depositInfoSecondary ?? undefined,
+    listPrice: item.listPrice ?? null,
+    discountPercent: item.discountPercent ?? null,
+    netPriceBeforeVat,
+    netPrice: netPriceBeforeVat,
+    mediaCode: item.mediaCode ?? undefined,
+    imageUrl: item.imageUrl || undefined,
+    sourceLabel,
+  }
+}
+
 function buildLocalFallbackPayload(
   q: string,
   category: string,
   limit: number,
   queryKey: string
 ): CachedSearchPayload {
+  const nowIso = new Date().toISOString()
   const qLower = q.toLowerCase()
   const existingSkus = new Set(SABAN_FALLBACK_CATALOG.map((it) => it.sku.toLowerCase()))
   const combinedSource = [
@@ -163,22 +196,26 @@ function buildLocalFallbackPayload(
     ),
   ]
 
-  const allFallback: CounterProductCard[] = combinedSource.map((item) => ({
-    sku: item.sku,
-    name: item.name,
-    category: item.category,
-    unit: item.unit,
-    weightKg: item.weightKg || undefined,
-    warehouse: item.warehouse || undefined,
-    listPrice: item.listPrice ?? null,
-    discountPercent: item.discountPercent ?? null,
-    netPrice: item.netPrice ?? null,
-    imageUrl: item.imageUrl || undefined,
-    videoUrl: item.videoUrl || item.youtubeUrl || undefined,
-    techUrl: item.techUrl || undefined,
-    technicalInfo: item.technicalInfo || undefined,
-    sourceLabel: "מילון סבן מקומי (Fallback)",
-  }))
+  const allFallback: CounterProductCard[] = combinedSource.map((item) => {
+    const netPriceBeforeVat = item.netPriceBeforeVat ?? item.netPrice ?? null
+    return {
+      sku: item.sku,
+      name: item.name,
+      category: item.category,
+      unit: item.unit,
+      weightKg: item.weightKg ?? null,
+      warehouse: item.warehouse || undefined,
+      listPrice: item.listPrice ?? null,
+      discountPercent: item.discountPercent ?? null,
+      netPriceBeforeVat,
+      netPrice: netPriceBeforeVat,
+      imageUrl: item.imageUrl || undefined,
+      videoUrl: item.videoUrl || item.youtubeUrl || undefined,
+      techUrl: item.techUrl || undefined,
+      technicalInfo: item.technicalInfo || undefined,
+      sourceLabel: "מילון סבן מקומי (Fallback)",
+    }
+  })
 
   const filtered = allFallback.filter((item) => {
     if (category !== "all" && item.category !== category) return false
@@ -198,7 +235,10 @@ function buildLocalFallbackPayload(
     categories: Array.from(new Set(allFallback.map((i) => i.category))),
     totalCatalogCount: allFallback.length,
     source: "fast_cache",
-    cachedAt: new Date().toISOString(),
+    apiSource: "fallback",
+    fetchedAt: nowIso,
+    isStale: true,
+    cachedAt: nowIso,
   }
 }
 
@@ -218,21 +258,26 @@ export async function searchSabanCatalog(params: {
 
   // א. תמיכה במערך JSON מודבק ידנית אם המשתמש מילא אותו
   if (DATA_SOURCE_CONFIG.CUSTOM_LOGISTICS_JSON.length > 0) {
+    const nowIso = new Date().toISOString()
     const qLower = q.toLowerCase()
-    const allCustom: CounterProductCard[] = DATA_SOURCE_CONFIG.CUSTOM_LOGISTICS_JSON.map((raw) => ({
-      sku: raw.sku,
-      name: raw.name,
-      category: raw.category || "חומרי בניין",
-      unit: raw.unit || "יח׳",
-      weightKg: raw.weightKg,
-      listPrice: raw.listPrice ?? null,
-      netPrice: raw.netPrice ?? null,
-      imageUrl: raw.imageUrl,
-      videoUrl: raw.videoUrl,
-      techUrl: raw.techUrl,
-      technicalInfo: raw.technicalInfo,
-      sourceLabel: "מילון JSON מקומי (סבן)",
-    }))
+    const allCustom: CounterProductCard[] = DATA_SOURCE_CONFIG.CUSTOM_LOGISTICS_JSON.map((raw) => {
+      const netPriceBeforeVat = raw.netPriceBeforeVat ?? raw.netPrice ?? null
+      return {
+        sku: raw.sku,
+        name: raw.name,
+        category: raw.category || "חומרי בניין",
+        unit: raw.unit || "יח׳",
+        weightKg: raw.weightKg ?? null,
+        listPrice: raw.listPrice ?? null,
+        netPriceBeforeVat,
+        netPrice: netPriceBeforeVat,
+        imageUrl: raw.imageUrl,
+        videoUrl: raw.videoUrl,
+        techUrl: raw.techUrl,
+        technicalInfo: raw.technicalInfo,
+        sourceLabel: "מילון JSON מקומי (סבן)",
+      }
+    })
     const filtered = allCustom.filter((item) => {
       if (category !== "all" && item.category !== category) return false
       if (!qLower) return true
@@ -252,7 +297,10 @@ export async function searchSabanCatalog(params: {
       categories: Array.from(new Set(allCustom.map((i) => i.category))),
       totalCatalogCount: allCustom.length,
       source: "fast_cache",
-      cachedAt: new Date().toISOString(),
+      apiSource: "fallback",
+      fetchedAt: nowIso,
+      isStale: true,
+      cachedAt: nowIso,
     }
   }
 
@@ -260,7 +308,7 @@ export async function searchSabanCatalog(params: {
   if (!params.bypassCache && typeof window !== "undefined") {
     const idbHit = await idbGet<CachedSearchPayload>(IDB_STORE_SEARCH, queryKey)
     if (idbHit && isFreshIsoDate(idbHit.cachedAt)) {
-      return { ...idbHit, source: "fast_cache" }
+      return { ...idbHit, source: "fast_cache", apiSource: "cache", isStale: false }
     }
 
     try {
@@ -268,7 +316,7 @@ export async function searchSabanCatalog(params: {
       if (lsRaw) {
         const parsed = JSON.parse(lsRaw) as CachedSearchPayload
         if (parsed && isFreshIsoDate(parsed.cachedAt)) {
-          return { ...parsed, source: "fast_cache" }
+          return { ...parsed, source: "fast_cache", apiSource: "cache", isStale: false }
         }
       }
     } catch {
@@ -289,16 +337,35 @@ export async function searchSabanCatalog(params: {
       throw new Error(data.error || "שגיאה בטעינת מילון המוצרים")
     }
 
+    const contractParsed = CatalogResponseSchema.safeParse(data)
+    const apiSource: CatalogSource = contractParsed.success
+      ? contractParsed.data.source
+      : "fallback"
+    const fetchedAt = contractParsed.success
+      ? contractParsed.data.fetchedAt
+      : new Date().toISOString()
+    const isStale = contractParsed.success ? contractParsed.data.isStale : true
+
+    const productCards: CounterProductCard[] =
+      Array.isArray(data.productCards) && data.productCards.length > 0
+        ? data.productCards
+        : contractParsed.success
+        ? contractParsed.data.products.map((p) => mapCatalogProductToCard(p))
+        : []
+
     const payload: CachedSearchPayload = {
       queryKey,
-      products: data.products || [],
+      products: productCards,
       specs: data.specs || [],
       videos: data.videos || [],
       presentations: data.presentations || [],
       complementaryProducts: data.complementaryProducts || [],
       categories: data.categories || [],
-      totalCatalogCount: typeof data.totalCatalogCount === "number" ? data.totalCatalogCount : 0,
-      source: "dictionary",
+      totalCatalogCount: typeof data.totalCatalogCount === "number" ? data.totalCatalogCount : productCards.length,
+      source: apiSource === "cache" ? "fast_cache" : "dictionary",
+      apiSource,
+      fetchedAt,
+      isStale,
       cachedAt: new Date().toISOString(),
     }
 
@@ -395,7 +462,7 @@ export async function resolveOrEnrichProductSpec(
       productName: product.name,
       category: product.category,
       unit: product.unit,
-      weightKg: product.weightKg,
+      weightKg: product.weightKg ?? undefined,
       technicalInfo: product.technicalInfo,
       techUrl: product.techUrl,
       forceAiSearch: Boolean(options.forceAiSearch),

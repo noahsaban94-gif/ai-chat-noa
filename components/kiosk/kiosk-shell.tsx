@@ -295,7 +295,8 @@ export function KioskShell() {
         unit: product.unit || "אריזה",
         quantity: 1,
         weightKg: resolveUnitWeightKg(product),
-        netPrice: product.netPrice,
+        netPriceBeforeVat: product.netPriceBeforeVat ?? product.netPrice ?? null,
+        netPrice: product.netPriceBeforeVat ?? product.netPrice ?? null,
         listPrice: product.listPrice,
         techUrl: product.techUrl,
       },
@@ -738,7 +739,8 @@ export function KioskShell() {
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
                 {products.map((product) => {
-                  const displayPrice = product.netPrice ?? product.listPrice ?? null
+                  const displayPrice =
+                    product.netPriceBeforeVat ?? product.netPrice ?? product.listPrice ?? null
                   const hasSpec = Boolean(product.techUrl || product.technicalInfo)
                   const hasVideo = Boolean(product.videoUrl)
 

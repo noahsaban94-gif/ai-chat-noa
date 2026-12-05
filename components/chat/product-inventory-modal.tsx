@@ -343,6 +343,7 @@ export function ProductInventoryModal({
                     {/* Pricing Cards */}
                     {(selectedItem.listPrice != null ||
                       selectedItem.discountPercent != null ||
+                      selectedItem.netPriceBeforeVat != null ||
                       selectedItem.netPrice != null) && (
                       <div className="grid grid-cols-3 gap-2.5">
                         <div className="p-3 rounded-xl bg-stone-50 border border-stone-200">
@@ -354,13 +355,19 @@ export function ProductInventoryModal({
                         <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200">
                           <div className="text-[11px] text-amber-700">אחוז הנחה</div>
                           <div className="text-base font-extrabold text-amber-900 mt-0.5">
-                            {selectedItem.discountPercent != null ? `${selectedItem.discountPercent}%` : "—"}
+                            {selectedItem.discountPercent != null
+                              ? String(selectedItem.discountPercent).includes("%")
+                                ? String(selectedItem.discountPercent)
+                                : `${selectedItem.discountPercent}%`
+                              : "—"}
                           </div>
                         </div>
                         <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
                           <div className="text-[11px] text-emerald-700">מחיר נטו לפני מע״מ</div>
                           <div className="text-base font-extrabold text-emerald-900 mt-0.5">
-                            {selectedItem.netPrice != null ? `${selectedItem.netPrice.toFixed(2)} ₪` : "—"}
+                            {(selectedItem.netPriceBeforeVat ?? selectedItem.netPrice) != null
+                              ? `${(selectedItem.netPriceBeforeVat ?? selectedItem.netPrice)!.toFixed(2)} ₪`
+                              : "—"}
                           </div>
                         </div>
                       </div>
@@ -497,8 +504,8 @@ export function ProductInventoryModal({
 
                         <div className="flex items-center justify-between pt-2 border-t border-stone-100 gap-2">
                           <div className="text-xs font-extrabold text-emerald-700">
-                            {item.netPrice != null
-                              ? `${item.netPrice.toFixed(2)} ₪ נטו`
+                            {(item.netPriceBeforeVat ?? item.netPrice) != null
+                              ? `${(item.netPriceBeforeVat ?? item.netPrice)!.toFixed(2)} ₪ נטו`
                               : item.listPrice != null
                               ? `${item.listPrice.toFixed(2)} ₪`
                               : item.warehouse || "זמין במלאי"}

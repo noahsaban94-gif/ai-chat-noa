@@ -1023,12 +1023,13 @@ export function notebookLmToLogisticsItem(
     unit: entry.packageVolumeLabel || "יח׳",
     keywords,
     deposits: "ללא",
-    weightKg: entry.packageWeightKg ?? 0,
+    weightKg: entry.packageWeightKg ?? null,
     warehouse: "סניף כפר ברא",
     driver: "חצר המכר",
     listPrice: null,
     discountPercent: null,
     netPrice: null,
+    netPriceBeforeVat: null,
     technicalInfo: techParts.join(" · "),
   }
 }

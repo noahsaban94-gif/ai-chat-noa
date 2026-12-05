@@ -100,15 +100,24 @@ function ProductCardItem({
             <h4 className="text-[13px] sm:text-sm font-semibold text-stone-900 leading-snug">
               {product.name}
             </h4>
-            {product.netPrice != null ? (
-              <span className="text-xs font-semibold text-emerald-700 tabular-nums shrink-0">
-                {product.netPrice.toFixed(2)} ₪ נטו
-              </span>
-            ) : product.listPrice != null ? (
-              <span className="text-xs font-medium text-stone-700 tabular-nums shrink-0">
-                {product.listPrice.toFixed(2)} ₪ מחירון
-              </span>
-            ) : null}
+            {(() => {
+              const primaryNetPrice = product.netPriceBeforeVat ?? product.netPrice
+              if (primaryNetPrice != null) {
+                return (
+                  <span className="text-xs font-semibold text-emerald-700 tabular-nums shrink-0">
+                    {primaryNetPrice.toFixed(2)} ₪ נטו
+                  </span>
+                )
+              }
+              if (product.listPrice != null) {
+                return (
+                  <span className="text-xs font-medium text-stone-700 tabular-nums shrink-0">
+                    {product.listPrice.toFixed(2)} ₪ מחירון
+                  </span>
+                )
+              }
+              return null
+            })()}
           </div>
 
           <p className="text-[11px] text-stone-500 mt-0.5 flex flex-wrap items-center gap-1.5">

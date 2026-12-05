@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server"
 import {
-  fetchSheetLogisticsDictionary,
+  fetchSheetLogisticsDictionaryWithMeta,
   searchSheetLogistics,
   findSheetProduct,
+  sheetItemToCatalogProduct,
   type SheetLogisticsItem,
 } from "@/lib/sheet-logistics-dictionary"
+import { CatalogResponseSchema, type CatalogProduct } from "@/lib/catalog-schema"
 import {
   searchLogisticsDictionaryForCounter,
   findComplementaryDictionaryItems,
@@ -22,18 +24,20 @@ export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
 function mapSheetToProductCard(item: SheetLogisticsItem, sourceLabel = "מילון לוגיסטי (מלאי חי)"): CounterProductCard {
+  const netPriceBeforeVat = item.netPriceBeforeVat ?? item.netPrice ?? null
   return {
     sku: item.sku,
     name: item.name,
     category: item.category,
     unit: item.unit,
-    weightKg: item.weightKg || undefined,
+    weightKg: item.weightKg ?? null,
     warehouse: item.warehouse || undefined,
     originWarehouse: item.originWarehouse || undefined,
     deposits: item.deposits || item.depositsSecondary || undefined,
     listPrice: item.listPrice ?? null,
     discountPercent: item.discountPercent ?? null,
-    netPrice: item.netPrice ?? null,
+    netPriceBeforeVat,
+    netPrice: netPriceBeforeVat,
     mediaCode: item.mediaCode || undefined,
     imageUrl: item.imageUrl || undefined,
     videoUrl: item.videoUrl || item.youtubeUrl || undefined,
@@ -138,22 +142,42 @@ export async function GET(req: NextRequest) {
 
     // Mode 1: Single product technical dossier by SKU
     if (sku) {
+      const sheetMeta = await fetchSheetLogisticsDictionaryWithMeta()
       const sheetItem = await findSheetProduct(sku)
       if (!sheetItem) {
-        return NextResponse.json({ success: false, error: "מוצר לא נמצא במאגר" }, { status: 404 })
+        const notFoundPayload = CatalogResponseSchema.parse({
+          success: false,
+          source: sheetMeta.source,
+          fetchedAt: sheetMeta.fetchedAt,
+          isStale: sheetMeta.isStale,
+          products: [],
+          error: "מוצר לא נמצא במאגר",
+        })
+        return NextResponse.json(notFoundPayload, { status: 404 })
       }
       const complementary = await findComplementaryDictionaryItems([sheetItem], 5)
       const dossier = buildDossierForItems([sheetItem], complementary, `${sheetItem.name} ${sheetItem.category} ${sheetItem.sku}`)
+      const contractProduct = sheetItemToCatalogProduct(sheetItem)
+      const contractEnvelope = CatalogResponseSchema.parse({
+        success: true,
+        source: sheetMeta.source,
+        fetchedAt: sheetMeta.fetchedAt,
+        isStale: sheetMeta.isStale,
+        products: contractProduct ? [contractProduct] : [],
+      })
+      const card = mapSheetToProductCard(sheetItem)
 
       return NextResponse.json({
-        success: true,
-        product: mapSheetToProductCard(sheetItem),
+        ...contractEnvelope,
+        product: card,
+        productCards: [card],
         ...dossier,
       })
     }
 
     // Mode 2: Kiosk Search / Category Browse
-    const dict = await fetchSheetLogisticsDictionary()
+    const sheetMeta = await fetchSheetLogisticsDictionaryWithMeta()
+    const dict = sheetMeta.items
     const categoriesSet = new Set<string>()
     for (const item of dict) {
       if (item.category) categoriesSet.add(item.category)
@@ -186,20 +210,31 @@ export async function GET(req: NextRequest) {
       totalMatched = Math.max(directSearch.total, allMerged.length)
     } else {
       // Browse mode: prioritize rich items (items with images, tech specs, videos, prices)
-      let pool = category !== "all" ? dict.filter((i) => i.category === category) : dict
+      const pool = category !== "all" ? dict.filter((i) => i.category === category) : dict
       const prioritized = [...pool].sort((a, b) => {
         const scoreItem = (x: SheetLogisticsItem) =>
           (x.imageUrl ? 4 : 0) +
           (x.techUrl || x.technicalInfo ? 3 : 0) +
           (x.videoUrl || x.youtubeUrl ? 3 : 0) +
-          (x.netPrice != null || x.listPrice != null ? 2 : 0)
+          ((x.netPriceBeforeVat ?? x.netPrice) != null || x.listPrice != null ? 2 : 0)
         return scoreItem(b) - scoreItem(a)
       })
       totalMatched = prioritized.length
       matchedItems = prioritized.slice(offset, offset + limit)
     }
 
-    const products = matchedItems.map((item) => mapSheetToProductCard(item))
+    const productCards = matchedItems.map((item) => mapSheetToProductCard(item))
+    const contractProducts = matchedItems
+      .map(sheetItemToCatalogProduct)
+      .filter((p): p is CatalogProduct => Boolean(p))
+
+    const contractEnvelope = CatalogResponseSchema.parse({
+      success: true,
+      source: sheetMeta.source,
+      fetchedAt: sheetMeta.fetchedAt,
+      isStale: sheetMeta.isStale,
+      products: contractProducts,
+    })
 
     // Build top-level technical dossier for the first few matched items when searching
     const topPrimary = matchedItems.slice(0, 3)
@@ -210,20 +245,28 @@ export async function GET(req: NextRequest) {
     const dossier = buildDossierForItems(topPrimary, complementaryItems, query)
 
     return NextResponse.json({
-      success: true,
+      ...contractEnvelope,
       query,
       category,
       total: totalMatched,
       totalCatalogCount: dict.length,
       categories,
-      products,
+      productCards,
       ...dossier,
     })
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err)
     console.error("[API /kiosk/search] Error:", msg)
+    const errorPayload = CatalogResponseSchema.parse({
+      success: false,
+      source: "fallback",
+      fetchedAt: new Date().toISOString(),
+      isStale: true,
+      products: [],
+      error: "שגיאה בשליפת נתוני הקיוסק",
+    })
     return NextResponse.json(
-      { success: false, error: "שגיאה בשליפת נתוני הקיוסק", details: msg },
+      { ...errorPayload, details: msg },
       { status: 500 }
     )
   }

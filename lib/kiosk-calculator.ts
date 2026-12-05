@@ -47,7 +47,8 @@ export interface KioskOrderItem {
   category: string
   unit: string
   quantity: number
-  weightKg?: number
+  weightKg?: number | null
+  netPriceBeforeVat?: number | null
   netPrice?: number | null
   listPrice?: number | null
   techUrl?: string
@@ -501,12 +502,12 @@ export function formatKioskWhatsAppSummary(params: {
   let hasPricedItems = false
 
   items.forEach((item, index) => {
-    const unitPrice = item.netPrice ?? item.listPrice ?? null
+    const unitPrice = item.netPriceBeforeVat ?? item.netPrice ?? item.listPrice ?? null
     if (unitPrice != null && unitPrice > 0) {
       hasPricedItems = true
       estimatedSubtotal += unitPrice * item.quantity
     }
-    const itemWeight = Math.round(((item.weightKg || 10) * item.quantity) * 10) / 10
+    const itemWeight = Math.round(((item.weightKg ?? 10) * item.quantity) * 10) / 10
 
     lines.push(`${index + 1}. *${item.name}*`)
     lines.push(
