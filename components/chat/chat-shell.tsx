@@ -38,7 +38,8 @@ import {
   ACTIVE_SESSION_ID,
   messageDocumentToUIMessage,
 } from "@/lib/conversation-memory"
-import { getAuthHeaders } from "@/lib/firebase-auth"
+import { onAuthStateChanged } from "firebase/auth"
+import { auth, getAuthHeaders, googleSignIn } from "@/lib/firebase-auth"
 import { seedFirestoreConversations } from "@/lib/seed-conversations"
 import {
   AlertDialog,
@@ -170,41 +171,71 @@ export function ChatShell() {
     }
   }, [])
 
-  // Listen to Cloud Firestore in real time for cross-device memory (PC + Samsung)
+  const hasBootstrappedResponseCacheRef = useRef(false)
+
+  // Listen to Firebase Auth state & Cloud Firestore in real time for cross-device memory
   useEffect(() => {
-    let unsubscribe: (() => void) | undefined
-    try {
-      unsubscribe = listenToConversation(
-        ACTIVE_SESSION_ID,
-        (firestoreDocs) => {
-          if (firestoreDocs && firestoreDocs.length > 0) {
-            setIsFirestoreConnected(true)
-            if (!isStreamingRef.current) {
-              const uiMsgs: Message[] = firestoreDocs.map((doc) => messageDocumentToUIMessage(doc))
-              setMessages(uiMsgs)
+    let unsubscribeFirestore: (() => void) | undefined
+
+    const startConversationListener = () => {
+      if (unsubscribeFirestore) {
+        unsubscribeFirestore()
+        unsubscribeFirestore = undefined
+      }
+      try {
+        unsubscribeFirestore = listenToConversation(
+          ACTIVE_SESSION_ID,
+          (firestoreDocs) => {
+            if (firestoreDocs && firestoreDocs.length > 0) {
+              setIsFirestoreConnected(true)
+              if (!isStreamingRef.current) {
+                const uiMsgs: Message[] = firestoreDocs.map((doc) => messageDocumentToUIMessage(doc))
+                setMessages(uiMsgs)
+              }
+            } else if (auth.currentUser) {
+              seedFirestoreConversations(false)
+                .then((res) => {
+                  if (res.success) {
+                    setIsFirestoreConnected(true)
+                  }
+                })
+                .catch(() => {})
             }
-          } else {
-            // If Firestore is empty, auto-inject the initial conversation context
-            seedFirestoreConversations(false)
-              .then((res) => {
-                if (res.success) {
-                  setIsFirestoreConnected(true)
-                }
-              })
-              .catch(() => {})
+          },
+          50,
+          () => {
+            setIsFirestoreConnected(false)
           }
-        },
-        50,
-        () => {
-          setIsFirestoreConnected(false)
-        }
-      )
-    } catch {
-      setIsFirestoreConnected(false)
+        )
+      } catch {
+        setIsFirestoreConnected(false)
+      }
     }
 
+    startConversationListener()
+
+    const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
+      if (user) {
+        startConversationListener()
+        if (!hasBootstrappedResponseCacheRef.current) {
+          hasBootstrappedResponseCacheRef.current = true
+          seedFirestoreConversations(false).catch(() => {})
+          const headers = await getAuthHeaders()
+          fetch("/api/qa-cache", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...headers,
+            },
+            body: JSON.stringify({ action: "seed" }),
+          }).catch(() => {})
+        }
+      }
+    })
+
     return () => {
-      if (unsubscribe) unsubscribe()
+      if (unsubscribeFirestore) unsubscribeFirestore()
+      unsubscribeAuth()
     }
   }, [])
 
@@ -259,12 +290,37 @@ export function ChatShell() {
   const handleSeedConversation = useCallback(async () => {
     setIsSeeding(true)
     try {
+      if (!auth.currentUser) {
+        await googleSignIn()
+      }
       const res = await seedFirestoreConversations(true)
+      const headers = await getAuthHeaders()
+      await fetch("/api/qa-cache", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...headers,
+        },
+        body: JSON.stringify({ action: "seed", force: true }),
+      }).catch(() => {})
       if (res.success) {
         setIsFirestoreConnected(true)
+        setAuthBanner({
+          message: "סנכרון השיחה וקולקציית response_cache הושלם בהצלחה בענן Firestore!",
+          type: "success",
+        })
+      } else {
+        setAuthBanner({
+          message: res.message,
+          type: "error",
+        })
       }
     } catch (err) {
       console.error("Failed to seed conversation in Firestore:", err)
+      setAuthBanner({
+        message: "נדרשת התחברות לחשבון Google לצורך כתיבה ל-Firestore.",
+        type: "error",
+      })
     } finally {
       setIsSeeding(false)
     }
@@ -726,6 +782,19 @@ export function ChatShell() {
               </Button>
 
               <VideoBackgroundSettingsButton isStreaming={isStreaming} />
+
+              <Button
+                id="device-auth-toggle-button"
+                onClick={() => setIsAuthModalOpen(true)}
+                variant="ghost"
+                size="sm"
+                className="min-h-[36px] px-3 rounded-xl bg-stone-100 hover:bg-stone-200/80 text-stone-800 font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer border border-stone-200/80"
+                aria-label="נעילת מכשיר וסנכרון ענן"
+                title="נעילת מכשיר וסנכרון ענן"
+              >
+                <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>חיבור ענן</span>
+              </Button>
 
               <Button
                 id="clear-history-button"

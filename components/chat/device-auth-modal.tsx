@@ -22,12 +22,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
+import { onAuthStateChanged, type User } from "firebase/auth"
 import {
   getOrCreateDeviceId,
   detectDeviceModel,
   handleDeviceActivation,
 } from "@/lib/device-auth"
-import { getAuthHeaders } from "@/lib/firebase-auth"
+import { auth, getAuthHeaders, googleSignIn, logout } from "@/lib/firebase-auth"
 import type { DeviceSession } from "@/lib/types/device-auth"
 import type { SeedResultItem } from "@/lib/seed-authorized-users"
 
@@ -53,6 +54,16 @@ export function DeviceAuthModal({
   const [copiedToken, setCopiedToken] = useState<string | null>(null)
   const [activatingUserId, setActivatingUserId] = useState<string | null>(null)
   const [statusMessage, setStatusMessage] = useState<{ text: string; type: "success" | "error" } | null>(null)
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null)
+  const [isSigningInGoogle, setIsSigningInGoogle] = useState(false)
+  const [isSyncingCache, setIsSyncingCache] = useState(false)
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user)
+    })
+    return () => unsub()
+  }, [])
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -71,7 +82,7 @@ export function DeviceAuthModal({
         setUsersList(data.users)
       } else if (res.status === 401 || res.status === 403) {
         setStatusMessage({
-          text: "נדרש אימות משתמש מורשה לצפייה ברשימת המכשירים וטוקני ההפעלה.",
+          text: "נדרש אימות משתמש Google (למעלה) לצפייה ברשימת המכשירים וטוקני ההפעלה ולשמירה ב-Firestore.",
           type: "error",
         })
       }
@@ -87,6 +98,78 @@ export function DeviceAuthModal({
       fetchUsers()
     }
   }, [isOpen])
+
+  const handleSyncResponseCache = async () => {
+    setIsSyncingCache(true)
+    setStatusMessage(null)
+    try {
+      const authHeaders = await getAuthHeaders()
+      const res = await fetch("/api/qa-cache", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...authHeaders,
+        },
+        body: JSON.stringify({ action: "seed", force: true }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (res.ok && data.success) {
+        setStatusMessage({
+          text: `מטמון response_cache סונכרן בהצלחה (${data.firestoreSavedCount || 0} רשומות נשמרו בענן Firestore).`,
+          type: "success",
+        })
+      } else {
+        setStatusMessage({
+          text: data.error || "שגיאה בסנכרון מטמון response_cache.",
+          type: "error",
+        })
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "שגיאת תקשורת"
+      setStatusMessage({ text: msg, type: "error" })
+    } finally {
+      setIsSyncingCache(false)
+    }
+  }
+
+  const handleGoogleCloudSignIn = async () => {
+    setIsSigningInGoogle(true)
+    setStatusMessage(null)
+    try {
+      const signInRes = await googleSignIn()
+      if (signInRes?.user) {
+        setFirebaseUser(signInRes.user)
+        await fetchUsers()
+        const authHeaders = await getAuthHeaders()
+        await fetch("/api/qa-cache", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...authHeaders,
+          },
+          body: JSON.stringify({ action: "seed", force: true }),
+        }).catch(() => {})
+        setStatusMessage({
+          text: `חשבון Google (${signInRes.user.email || signInRes.user.displayName || "מאומת"}) חובר לענן Firestore וקולקציית response_cache אותחלה.`,
+          type: "success",
+        })
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "שגיאה בהתחברות עם Google"
+      setStatusMessage({ text: msg, type: "error" })
+    } finally {
+      setIsSigningInGoogle(false)
+    }
+  }
+
+  const handleGoogleSignOut = async () => {
+    await logout()
+    setFirebaseUser(null)
+    setStatusMessage({
+      text: "התנתקת מחשבון Google Cloud.",
+      type: "success",
+    })
+  }
 
   const handleCopyLink = (url: string, tokenKey: string) => {
     navigator.clipboard.writeText(url)
@@ -224,6 +307,55 @@ export function DeviceAuthModal({
                 >
                   צימוד מכשיר זה ב-OTP (וואטסאפ)
                 </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Firebase Google Auth & response_cache Sync Card */}
+        <div className="p-3.5 bg-white rounded-xl border border-stone-200/90 shadow-2xs space-y-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <p className="text-xs font-bold text-stone-800">
+                אימות ענן Firebase (נדרש לפי firestore.rules לשמירה ב-response_cache)
+              </p>
+              <p className="text-[11px] text-stone-500">
+                {firebaseUser
+                  ? `מחובר כעת: ${firebaseUser.email || firebaseUser.displayName || firebaseUser.uid}`
+                  : "לא מחובר — התחבר עם Google כדי לפתוח כתיבה וקריאה מאומתת ל-Firestore."}
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {firebaseUser ? (
+                <>
+                  <Button
+                    onClick={handleSyncResponseCache}
+                    disabled={isSyncingCache}
+                    variant="outline"
+                    size="sm"
+                    className="h-8 px-2.5 text-[11px] font-semibold border-emerald-200 text-emerald-800 hover:bg-emerald-50 cursor-pointer"
+                  >
+                    {isSyncingCache ? "מסנכרן..." : "סנכרן response_cache"}
+                  </Button>
+                  <Button
+                    onClick={handleGoogleSignOut}
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 px-2.5 text-[11px] text-stone-500 hover:text-stone-800 cursor-pointer"
+                  >
+                    התנתק
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  onClick={handleGoogleCloudSignIn}
+                  disabled={isSigningInGoogle}
+                  variant="default"
+                  size="sm"
+                  className="h-8 px-3 text-[11px] font-semibold bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer"
+                >
+                  {isSigningInGoogle ? "מתחבר..." : "התחבר עם Google לענן"}
+                </Button>
               )}
             </div>
           </div>

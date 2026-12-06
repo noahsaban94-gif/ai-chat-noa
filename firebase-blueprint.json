@@ -243,6 +243,65 @@
         "approvedByRep": { "type": "boolean" }
       },
       "required": ["sku", "productName"]
+    },
+    "ResponseCache": {
+      "title": "ResponseCache",
+      "description": "Cached Q&A responses stored by normalized cacheKey to avoid duplicate Gemini API calls",
+      "type": "object",
+      "properties": {
+        "cacheKey": { "type": "string", "description": "Deterministic hash key of normalized question" },
+        "question": { "type": "string", "description": "Original user question" },
+        "normalizedQuestion": { "type": "string", "description": "Normalized Hebrew/English search text" },
+        "answer": { "type": "string", "description": "Full cached answer markdown" },
+        "summary": { "type": "string", "description": "Short plain-text summary" },
+        "source": {
+          "type": "string",
+          "enum": ["MEMORY_CACHE", "FIRESTORE_CACHE", "SHEET_QA_LOG", "DETERMINISTIC_KNOWLEDGE", "GEMINI_AI"]
+        },
+        "intent": { "type": "string", "description": "Detected intent classification" },
+        "subIntent": { "type": "string", "description": "Optional sub-intent" },
+        "sku": { "type": "string", "description": "Related product SKU if detected" },
+        "userName": { "type": "string", "description": "Operator display name" },
+        "aiSaved": { "type": "boolean", "description": "Whether this answer avoids an LLM API call" },
+        "hitCount": { "type": "number", "description": "Cache reuse counter" },
+        "createdAtIso": { "type": "string", "description": "ISO creation timestamp" },
+        "updatedAtIso": { "type": "string", "description": "ISO update timestamp" }
+      },
+      "required": ["cacheKey", "question", "normalizedQuestion", "answer", "source"]
+    },
+    "SecurityAlert": {
+      "title": "SecurityAlert",
+      "description": "Unauthorized device access attempt audit event",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "attemptedDeviceId": { "type": "string" },
+        "reason": { "type": "string" }
+      },
+      "required": ["userId", "attemptedDeviceId", "reason"]
+    },
+    "DevicePairingRequest": {
+      "title": "DevicePairingRequest",
+      "description": "OTP pairing request for binding an additional physical device",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "deviceId": { "type": "string" },
+        "status": { "type": "string" }
+      },
+      "required": ["userId", "deviceId"]
+    },
+    "Client": {
+      "title": "Client",
+      "description": "Saban delivery client record",
+      "type": "object",
+      "properties": {
+        "comaxId": { "type": "string" },
+        "name": { "type": "string" },
+        "address": { "type": "string" }
+      },
+      "required": ["comaxId", "name"]
     }
   },
   "firestore": {
@@ -266,9 +325,25 @@
       "schema": "AuthorizedUser",
       "description": "Authorized operators and device binding profiles"
     },
+    "/security_alerts/{alertId}": {
+      "schema": "SecurityAlert",
+      "description": "Device security alerts and blocked access logs"
+    },
+    "/device_pairing_requests/{requestId}": {
+      "schema": "DevicePairingRequest",
+      "description": "OTP device pairing requests"
+    },
+    "/clients/{clientId}": {
+      "schema": "Client",
+      "description": "Saban contractor and delivery client records"
+    },
     "/learned_knowledge/{factId}": {
       "schema": "LearnedKnowledge",
       "description": "Persistent learned knowledge and autonomous facts from Rami"
+    },
+    "/response_cache/{cacheKey}": {
+      "schema": "ResponseCache",
+      "description": "Persistent Q&A response cache for zero-cost repeat answers (synced with Google Sheet לוג_שאלות_ותשובות)"
     },
     "/kiosk_sessions/{sessionId}": {
       "schema": "KioskSession",

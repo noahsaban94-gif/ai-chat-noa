@@ -24,14 +24,26 @@ import { findBestClientMatch } from "./historical-clients"
  * 2. שכבה 2: מטמון ענן Firestore בקולקציית response_cache (גישת O(1) לפי cacheKey)
  * 3. שכבה 3 (0 קריאות Gemini): מנוע תשובות דטרמיניסטי ממקורות האמת של סבן
  *    (מילון לוגיסטי 2,180+ מק"טים, NotebookLM, סרטוני הדרכה, לקוחות היסטוריים)
- * 4. שכבה 4: גיליון לוג_שאלות_ותשובות (gid=1132613266) — טעינה וזיהוי חכם כולל התאמת דמיון
+ * 4. שכבה 4: גיליון לוג_שאלות_ותשובות (gid=164406151) + Apps Script Web App — טעינה וזיהוי חכם כולל התאמת דמיון
  *
- * בסיום כל מענה תקין — שמירה אסינכרונית (Non-Blocking) חזרה לזיכרון, ל-Firestore ול-Google Sheet!
+ * בסיום כל מענה תקין — שמירה אסינכרונית (Non-Blocking) חזרה לזיכרון, ל-Firestore (response_cache) ול-Google Sheet!
  */
 
 export const QA_LOG_SPREADSHEET_ID = LOGISTICS_SPREADSHEET_ID
-export const QA_LOG_SHEET_GID = "1132613266"
+export const QA_LOG_SHEET_GID = "164406151"
+export const QA_LOG_LEGACY_GID = "1132613266"
 export const QA_LOG_SHEET_NAME = "לוג_שאלות_ותשובות"
+export const QA_FIRESTORE_COLLECTION = "response_cache"
+export const DEFAULT_QA_APPS_SCRIPT_URL =
+  "https://script.google.com/macros/s/AKfycbyih8pZz1TjKXzUroSVcnlZ0fe8OyyBmsAl2YD8B9PEEXinRUJD-a8rgrDoZo5dmk-9/exec"
+
+export function getQaAppsScriptUrl(): string {
+  return (
+    process.env.SABAN_QA_APPS_SCRIPT_URL?.trim() ||
+    process.env.SABAN_APPS_SCRIPT_URL?.trim() ||
+    DEFAULT_QA_APPS_SCRIPT_URL
+  )
+}
 
 export type QaAnswerSource =
   | "MEMORY_CACHE"
@@ -454,7 +466,10 @@ function setMemoryCache(record: QaCacheRecord): void {
 }
 
 /**
- * טעינת רשומות מגיליון Google Sheets: לוג_שאלות_ותשובות (gid=1132613266)
+ * טעינת רשומות מגיליון Google Sheets: לוג_שאלות_ותשובות (gid=164406151)
+ * תומך אוטומטית בשני מבני העמודות:
+ * - מבנה ישן (10 עמודות: תאריך, משתמש, שאלה מקורית, מנורמלת, תשובה, מקור, כוונה, חסך AI, מק"ט, מפתח מטמון)
+ * - מבנה Apps Script חדש (9 עמודות: חותם_זמן, מזהה_בדיקה, מפתח_מטמון, שאלה_מקורית, שאלה_מנורמלת, תשובה, מקור, מקט, סטטוס)
  */
 export async function fetchSheetQaLogRecords(forceRefresh = false): Promise<QaCacheRecord[]> {
   const now = Date.now()
@@ -467,6 +482,24 @@ export async function fetchSheetQaLogRecords(forceRefresh = false): Promise<QaCa
 
   sheetLogInFlight = (async () => {
     const csvUrl = `https://docs.google.com/spreadsheets/d/${QA_LOG_SPREADSHEET_ID}/gviz/tq?tqx=out:csv&gid=${QA_LOG_SHEET_GID}`
+    const deduped = new Map<string, QaCacheRecord>()
+
+    const shouldSkipRow = (params: {
+      userName: string
+      testId: string
+      question: string
+      answer: string
+      sourceLabel: string
+    }): boolean => {
+      if (!params.question || !params.answer || params.answer.length < 15) return true
+      if (params.userName === "Noa System Check") return true
+      if (/TWO_WAY_VERIFY|GAS_2WAY_VERIFY/i.test(params.sourceLabel)) return true
+      if (/^(?:test|gas)_\d+$/i.test(params.testId)) return true
+      if (/בדיקת חיבור גיליון|בדיקת קשר דו כיווני|חיבור תקין/i.test(params.question)) return true
+      if (/^חיבור תקין|^תשובת בדיקה/i.test(params.answer)) return true
+      return false
+    }
+
     try {
       const controller = new AbortController()
       const timeout = setTimeout(() => controller.abort(), 3500)
@@ -481,88 +514,175 @@ export async function fetchSheetQaLogRecords(forceRefresh = false): Promise<QaCa
       })
       clearTimeout(timeout)
 
-      if (!res.ok) {
-        return sheetLogCache
-      }
+      if (res.ok) {
+        const csvText = await res.text()
+        const rows = parseCsv(csvText)
+        if (rows.length >= 2) {
+          const header = rows[0].map((h) => h.trim())
+          const headerIsAppsScriptSchema = header.some(
+            (h) => h.includes("מזהה_בדיקה") || h.includes("חותם_זמן")
+          )
 
-      const csvText = await res.text()
-      const rows = parseCsv(csvText)
-      if (rows.length < 2) {
-        return sheetLogCache
-      }
+          const col = (namePart: string, fallbackIdx: number): number => {
+            const idx = header.findIndex((h) => h.includes(namePart))
+            return idx >= 0 ? idx : fallbackIdx
+          }
 
-      // זיהוי אינדקסים דינמי לפי כותרות העמודות או לפי המבנה הקבוע (0..9)
-      const header = rows[0].map((h) => h.trim())
-      const col = (namePart: string, fallbackIdx: number): number => {
-        const idx = header.findIndex((h) => h.includes(namePart))
-        return idx >= 0 ? idx : fallbackIdx
-      }
+          const idxDate = col("תאריך", 0)
+          const idxUser = col("משתמש", 1)
+          const idxOrigQ = col("שאלה מקורית", 2)
+          const idxNormQ = col("שאלה מנורמלת", 3)
+          const idxSummary = col("תקציר תשובה", 4)
+          const idxSource = col("מקור תשובה", 5)
+          const idxIntent = col("כוונה", 6)
+          const idxSaved = col("חסך קריאת", 7)
+          const idxSku = col("מק״ט", 8)
+          const idxKey = col("מפתח מטמון", 9)
 
-      const idxDate = col("תאריך", 0)
-      const idxUser = col("משתמש", 1)
-      const idxOrigQ = col("שאלה מקורית", 2)
-      const idxNormQ = col("שאלה מנורמלת", 3)
-      const idxSummary = col("תקציר תשובה", 4)
-      const idxSource = col("מקור תשובה", 5)
-      const idxIntent = col("כוונה", 6)
-      const idxSaved = col("חסך קריאת", 7)
-      const idxSku = col("מק״ט", 8)
-      const idxKey = col("מפתח מטמון", 9)
+          for (let i = 1; i < rows.length; i++) {
+            const r = rows[i]
+            const col2 = (r[2] || "").trim()
+            const col3 = (r[3] || "").trim()
+            const isAppsScriptRow =
+              headerIsAppsScriptSchema || (/^qa_/i.test(col2) && col3.length > 0)
 
-      const deduped = new Map<string, QaCacheRecord>()
+            let dateVal = ""
+            let userName = ""
+            let testId = ""
+            let question = ""
+            let normRaw = ""
+            let rawAnswer = ""
+            let sourceLabel = ""
+            let intentVal = "GENERAL"
+            let aiSavedRaw = "כן"
+            let skuVal = ""
+            let rawKey = ""
 
-      for (let i = 1; i < rows.length; i++) {
-        const r = rows[i]
-        const userName = (r[idxUser] || "").trim()
-        const question = (r[idxOrigQ] || "").trim()
-        const rawAnswer = (r[idxSummary] || "").trim()
+            if (isAppsScriptRow) {
+              dateVal = (r[0] || "").trim()
+              testId = (r[1] || "").trim()
+              rawKey = col2
+              question = col3
+              normRaw = (r[4] || "").trim()
+              rawAnswer = (r[5] || "").trim()
+              sourceLabel = (r[6] || "").trim()
+              skuVal = (r[7] || "").trim()
+              userName = testId && !/^(?:test|gas)_/i.test(testId) ? testId : "ראמי מסארוה"
+            } else {
+              dateVal = (r[idxDate] || "").trim()
+              userName = (r[idxUser] || "").trim()
+              question = (r[idxOrigQ] || "").trim()
+              normRaw = (r[idxNormQ] || "").trim()
+              rawAnswer = (r[idxSummary] || "").trim()
+              sourceLabel = (r[idxSource] || "").trim()
+              intentVal = (r[idxIntent] || "GENERAL").trim()
+              aiSavedRaw = (r[idxSaved] || "כן").trim()
+              skuVal = (r[idxSku] || "").trim()
+              rawKey = (r[idxKey] || "").trim()
+            }
 
-        // סינון שורות בדיקת מערכת או תשובות ריקות
-        if (
-          !question ||
-          !rawAnswer ||
-          userName === "Noa System Check" ||
-          /בדיקת חיבור גיליון|חיבור תקין/i.test(question) ||
-          /^חיבור תקין/i.test(rawAnswer) ||
-          rawAnswer.length < 15
-        ) {
-          continue
+            if (
+              shouldSkipRow({
+                userName,
+                testId,
+                question,
+                answer: rawAnswer,
+                sourceLabel,
+              })
+            ) {
+              continue
+            }
+
+            const normalizedQuestion = normalizeQuestion(normRaw || question)
+            if (!normalizedQuestion) continue
+
+            const cacheKey =
+              rawKey && !/^\d+\.\d+E\+/i.test(rawKey)
+                ? rawKey
+                : buildQaCacheKey(normalizedQuestion)
+
+            const record: QaCacheRecord = {
+              cacheKey,
+              question,
+              normalizedQuestion,
+              answer: rawAnswer,
+              summary: summarizeAnswer(rawAnswer),
+              source: "SHEET_QA_LOG",
+              intent: intentVal || "GENERAL",
+              sku: skuVal || undefined,
+              userName: userName || undefined,
+              aiSaved: /כן|true|1/i.test(aiSavedRaw || "כן"),
+              hitCount: 1,
+              createdAt: dateVal,
+              updatedAt: dateVal,
+            }
+
+            const existing = deduped.get(cacheKey)
+            if (!existing || record.answer.length >= 100 || record.answer.length >= existing.answer.length) {
+              deduped.set(cacheKey, record)
+            }
+          }
         }
+      }
 
-        const normalizedQuestion = normalizeQuestion(r[idxNormQ] || question)
-        if (!normalizedQuestion) continue
-
-        const rawKey = (r[idxKey] || "").trim()
-        const cacheKey =
-          rawKey && !/^\d+\.\d+E\+/i.test(rawKey)
-            ? rawKey
-            : buildQaCacheKey(normalizedQuestion)
-
-        const record: QaCacheRecord = {
-          cacheKey,
-          question,
-          normalizedQuestion,
-          answer: rawAnswer,
-          summary: summarizeAnswer(rawAnswer),
-          source: "SHEET_QA_LOG",
-          intent: (r[idxIntent] || "GENERAL").trim(),
-          sku: (r[idxSku] || "").trim() || undefined,
-          userName,
-          aiSaved: /כן|true|1/i.test(r[idxSaved] || "כן"),
-          hitCount: 1,
-          createdAt: (r[idxDate] || "").trim(),
-          updatedAt: (r[idxDate] || "").trim(),
-        }
-
-        // אם יש תשובה מעודכנת יותר בתחתית הגיליון לאותו cacheKey — נעדיף אותה (כל עוד אינה תקציר קצר מדי)
-        const existing = deduped.get(cacheKey)
-        if (!existing || record.answer.length >= 100 || record.answer.length >= existing.answer.length) {
-          deduped.set(cacheKey, record)
+      // Fallback דרך Apps Script ?action=list_qa_log אם ה-CSV נחסם או חזר ריק
+      if (deduped.size === 0) {
+        const scriptUrl = getQaAppsScriptUrl()
+        if (scriptUrl) {
+          const listUrl = `${scriptUrl}${scriptUrl.includes("?") ? "&" : "?"}action=list_qa_log&limit=200`
+          const controller = new AbortController()
+          const timeout = setTimeout(() => controller.abort(), 3500)
+          const gasRes = await fetch(listUrl, { signal: controller.signal, cache: "no-store" })
+          clearTimeout(timeout)
+          if (gasRes.ok) {
+            const payload = (await gasRes.json().catch(() => null)) as {
+              rows?: Array<Record<string, unknown>>
+            } | null
+            for (const row of payload?.rows || []) {
+              const question = String(row.question || "").trim()
+              const rawAnswer = String(row.answer || "").trim()
+              const testId = String(row.testId || "").trim()
+              const sourceLabel = String(row.source || "").trim()
+              if (
+                shouldSkipRow({
+                  userName: testId,
+                  testId,
+                  question,
+                  answer: rawAnswer,
+                  sourceLabel,
+                })
+              ) {
+                continue
+              }
+              const normalizedQuestion = normalizeQuestion(
+                String(row.normalizedQuestion || question)
+              )
+              if (!normalizedQuestion) continue
+              const rawKey = String(row.cacheKey || "").trim()
+              const cacheKey = rawKey || buildQaCacheKey(normalizedQuestion)
+              deduped.set(cacheKey, {
+                cacheKey,
+                question,
+                normalizedQuestion,
+                answer: rawAnswer,
+                summary: summarizeAnswer(rawAnswer),
+                source: "SHEET_QA_LOG",
+                intent: "GENERAL",
+                sku: String(row.sku || "").trim() || undefined,
+                aiSaved: true,
+                hitCount: 1,
+                createdAt: String(row.timestamp || "").trim(),
+                updatedAt: String(row.timestamp || "").trim(),
+              })
+            }
+          }
         }
       }
 
-      sheetLogCache = Array.from(deduped.values())
-      lastSheetLogFetchAt = Date.now()
+      if (deduped.size > 0) {
+        sheetLogCache = Array.from(deduped.values())
+        lastSheetLogFetchAt = Date.now()
+      }
       return sheetLogCache
     } catch (err) {
       console.warn("[NoaQACache] Sheet log fetch warning:", err)
@@ -1325,9 +1445,9 @@ export async function persistQaAnswer(params: {
     }
   }
 
-  // 3. רישום אסינכרוני לגיליון לוג_שאלות_ותשובות דרך SABAN_APPS_SCRIPT_URL (עם מניעת כפילויות)
+  // 3. רישום אסינכרוני לגיליון לוג_שאלות_ותשובות דרך Apps Script (save_sequential)
   let sheetLogged = false
-  const scriptUrl = process.env.SABAN_APPS_SCRIPT_URL?.trim()
+  const scriptUrl = getQaAppsScriptUrl()
   const lastAppendAt = recentSheetAppendMap.get(cacheKey) || 0
   const shouldAppendToSheet =
     !params.skipSheetAppend &&
@@ -1344,24 +1464,32 @@ export async function persistQaAnswer(params: {
         signal: controller.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: "log_qa",
+          action: "save_sequential",
           sheetName: QA_LOG_SHEET_NAME,
           gid: QA_LOG_SHEET_GID,
           timestamp: israelTimestamp,
+          testId: record.userName || "noa_ai",
           userName: record.userName,
+          cacheKey,
           question: cleanQ,
           normalizedQuestion,
           summary,
           answer: boundedAnswer,
           source: params.source,
           intent: params.intent || "GENERAL",
+          subIntent: params.subIntent || "",
           aiSaved: params.aiSaved ? "כן (נחסכה קריאה)" : "לא (קריאת AI חדשה)",
           sku: detectedSku,
-          cacheKey,
+          status: "SAVED",
+          ...(params.firebaseIdToken ? { firebaseIdToken: params.firebaseIdToken } : {}),
         }),
       })
       clearTimeout(timeout)
-      sheetLogged = res.ok
+      const gasPayload = (await res.json().catch(() => null)) as {
+        success?: boolean
+        sheet?: { ok?: boolean }
+      } | null
+      sheetLogged = Boolean(res.ok && (gasPayload ? Boolean(gasPayload.sheet?.ok || gasPayload.success) : true))
     } catch {
       sheetLogged = false
     }
@@ -1375,20 +1503,144 @@ export async function persistQaAnswer(params: {
   }
 }
 
+/**
+ * אתחול רשומות ליבה בקולקציית response_cache ב-Firestore
+ * (מבטיח שהקולקציה קיימת ב-Firebase Console ומכילה תשובות דטרמיניסטיות מוכנות לשימוש)
+ */
+export async function seedResponseCache(options: {
+  firebaseIdToken?: string
+  force?: boolean
+} = {}): Promise<{
+  seededCount: number
+  firestoreSavedCount: number
+  cacheKeys: string[]
+}> {
+  const starterQuestions = [
+    {
+      question: "איך מיישמים SikaTop 107?",
+      intent: "TECHNICAL_GUIDANCE",
+      subIntent: "product_application",
+    },
+    {
+      question: "שעות פתיחה של ח. סבן ואיסוף עצמי",
+      intent: "OPERATIONAL_LOGISTICS",
+      subIntent: "opening_hours",
+    },
+  ]
+
+  let firestoreSavedCount = 0
+  const cacheKeys: string[] = []
+
+  for (const item of starterQuestions) {
+    const det = await tryBuildDeterministicKnowledgeAnswer(item.question, item.intent)
+    if (!det?.answer) continue
+
+    const res = await persistQaAnswer({
+      question: item.question,
+      answer: det.answer,
+      source: "DETERMINISTIC_KNOWLEDGE",
+      intent: item.intent,
+      subIntent: item.subIntent,
+      sku: det.sku,
+      userName: "ראמי מסארוה",
+      aiSaved: true,
+      firebaseIdToken: options.firebaseIdToken,
+      skipSheetAppend: true,
+    })
+
+    if (res.cacheKey) {
+      cacheKeys.push(res.cacheKey)
+      if (res.firestoreSaved) firestoreSavedCount++
+    }
+  }
+
+  return {
+    seededCount: cacheKeys.length,
+    firestoreSavedCount,
+    cacheKeys,
+  }
+}
+
+/**
+ * בדיקת תקינות מול נקודת ה-Apps Script Web App (?action=ping)
+ */
+export async function pingQaAppsScript(): Promise<{
+  ok: boolean
+  url: string
+  spreadsheetId?: string
+  sheetName?: string
+  sheetId?: number
+  firestoreCollection?: string
+  totalEntries?: number
+  error?: string
+}> {
+  const url = getQaAppsScriptUrl()
+  if (!url) {
+    return { ok: false, url: "", error: "Apps Script URL is not configured" }
+  }
+
+  try {
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 4500)
+    const pingUrl = `${url}${url.includes("?") ? "&" : "?"}action=ping`
+    const res = await fetch(pingUrl, { signal: controller.signal, cache: "no-store" })
+    clearTimeout(timeout)
+
+    if (!res.ok) {
+      return { ok: false, url, error: `HTTP ${res.status}` }
+    }
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean
+      spreadsheetId?: string
+      sheetName?: string
+      sheetId?: number
+      firestoreCollection?: string
+      totalEntries?: number
+    } | null
+
+    return {
+      ok: Boolean(data?.ok),
+      url,
+      spreadsheetId: data?.spreadsheetId,
+      sheetName: data?.sheetName,
+      sheetId: data?.sheetId,
+      firestoreCollection: data?.firestoreCollection,
+      totalEntries: data?.totalEntries,
+    }
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      url,
+      error: err instanceof Error ? err.message : String(err),
+    }
+  }
+}
+
 export function getQaCacheStats(): {
   memoryEntries: number
   sheetLogEntries: number
   sheetLastFetchedAt: string | null
   spreadsheetId: string
   sheetGid: string
+  legacySheetGid: string
   sheetName: string
+  firestoreCollection: string
+  firestoreProjectId: string
+  appsScriptUrl: string
+  appsScriptConfigured: boolean
 } {
+  const appsScriptUrl = getQaAppsScriptUrl()
   return {
     memoryEntries: memoryQaCache.size,
     sheetLogEntries: sheetLogCache.length,
     sheetLastFetchedAt: lastSheetLogFetchAt ? new Date(lastSheetLogFetchAt).toISOString() : null,
     spreadsheetId: QA_LOG_SPREADSHEET_ID,
     sheetGid: QA_LOG_SHEET_GID,
+    legacySheetGid: QA_LOG_LEGACY_GID,
     sheetName: QA_LOG_SHEET_NAME,
+    firestoreCollection: QA_FIRESTORE_COLLECTION,
+    firestoreProjectId: firebaseConfig.projectId,
+    appsScriptUrl,
+    appsScriptConfigured: Boolean(appsScriptUrl),
   }
 }

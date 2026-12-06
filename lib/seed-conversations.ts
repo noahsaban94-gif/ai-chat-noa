@@ -233,10 +233,37 @@ export async function seedFirestoreConversations(force: boolean = false): Promis
 
     await batch.commit()
 
+    // 3. אתחול רשומת בסיס בקולקציית response_cache כדי לוודא שהקולקציה קיימת ופעילה ב-Firestore
+    const starterCacheKey = "qa_1jcko9b_19"
+    const nowIso = new Date().toISOString()
+    await setDoc(
+      doc(db, "response_cache", starterCacheKey),
+      {
+        cacheKey: starterCacheKey,
+        question: "איך מיישמים SikaTop 107?",
+        normalizedQuestion: "איך מיישמים sikatop 107",
+        answer:
+          '**סיקה טופ 107 (SikaTop Seal-107, מק"ט 10701):** טיט איטום צמנטי דו-רכיבי גמיש למחצה משופר בפולימרים (רכיב A נוזלי 5 ק"ג + רכיב B אבקה 20 ק"ג). מתאים לאיטום חיצוני ופנימי של בטון, חדרים רטובים, מאגרי מים, מרתפים ומרפסות.',
+        summary:
+          'סיקה טופ 107 (מק"ט 10701) — טיט איטום צמנטי דו-רכיבי (25 ק"ג) לאיטום בטון, חדרים רטובים ומאגרי מים.',
+        source: "DETERMINISTIC_KNOWLEDGE",
+        intent: "TECHNICAL_GUIDANCE",
+        subIntent: "product_application",
+        sku: "10701",
+        userName: "ראמי מסארוה",
+        aiSaved: true,
+        hitCount: 1,
+        createdAtIso: nowIso,
+        updatedAtIso: nowIso,
+        savedAt: serverTimestamp(),
+      },
+      { merge: true }
+    ).catch(() => {})
+
     return {
       success: true,
       count: INITIAL_CONVERSATION_MESSAGES.length,
-      message: `הוזרקו בהצלחה ${INITIAL_CONVERSATION_MESSAGES.length} הודעות ל-Cloud Firestore. הזיכרון ההיסטורי של נועה הופעל!`,
+      message: `הוזרקו בהצלחה ${INITIAL_CONVERSATION_MESSAGES.length} הודעות ל-Cloud Firestore וקולקציית response_cache אותחלה.`,
     }
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : String(err)
