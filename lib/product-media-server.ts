@@ -49,6 +49,9 @@ export interface ResolvedProductMedia {
 }
 
 const PRODUCTS_DIR = path.join(process.cwd(), "public/products")
+const MEDIA_SCAN_TTL_MS = 60 * 1000
+let cachedScanResult: { data: Record<string, ScannedProductMedia>; cachedAt: number } | null = null
+let cachedMediaPrompt: { text: string; cachedAt: number } | null = null
 
 /**
  * מסנכרן אוטומטית קבצי תמונה שהועלו לשורש המערכת (process.cwd()) ישירות ל-public/products
@@ -87,9 +90,13 @@ function syncRootUploadedImages(): void {
 }
 
 /**
- * סורק את ספריית public/products ומחזיר מיפוי עדכני של כל המק"טים לקובץ התמונה המקומי שלהם
+ * סורק את ספריית public/products ומחזיר מיפוי עדכני של כל המק"טים לקובץ התמונה המקומי שלהם (עם מטמון 60 שניות)
  */
-export function scanProductMediaFiles(): Record<string, ScannedProductMedia> {
+export function scanProductMediaFiles(forceRefresh = false): Record<string, ScannedProductMedia> {
+  if (!forceRefresh && cachedScanResult && Date.now() - cachedScanResult.cachedAt < MEDIA_SCAN_TTL_MS) {
+    return cachedScanResult.data
+  }
+
   const result: Record<string, ScannedProductMedia> = {}
 
   try {
@@ -97,6 +104,7 @@ export function scanProductMediaFiles(): Record<string, ScannedProductMedia> {
 
     if (!fs.existsSync(PRODUCTS_DIR)) {
       fs.mkdirSync(PRODUCTS_DIR, { recursive: true })
+      cachedScanResult = { data: result, cachedAt: Date.now() }
       return result
     }
 
@@ -159,6 +167,7 @@ export function scanProductMediaFiles(): Record<string, ScannedProductMedia> {
     console.warn("Failed scanning public/products directory:", err)
   }
 
+  cachedScanResult = { data: result, cachedAt: Date.now() }
   return result
 }
 
@@ -305,6 +314,10 @@ function formatSheetProductDetails(item: SheetLogisticsItem, resolvedPrimaryUrl?
  * מייצר הנחיה תמציתית ובריאה עבור נועה AI לגבי סנכרון מלאי המוצרים המלא (מבלי להזריק 2,489 שורות למודל)
  */
 export async function buildProductMediaPrompt(): Promise<string> {
+  if (cachedMediaPrompt && Date.now() - cachedMediaPrompt.cachedAt < MEDIA_SCAN_TTL_MS) {
+    return cachedMediaPrompt.text
+  }
+
   const scanned = scanProductMediaFiles()
 
   let sheetItems: SheetLogisticsItem[] = []
@@ -349,7 +362,7 @@ export async function buildProductMediaPrompt(): Promise<string> {
     )
   }
 
-  return `
+  const promptText = `
 ### 🖼️ מאגר מלאי מוצרים חי מגיליון מילון_לוגיסטי (Google Sheets):
 נועה AI מחוברת בזמן אמת לגיליון **מילון_לוגיסטי** (\`${LOGISTICS_SPREADSHEET_ID}\`):
 - **סה״כ פריטים במאגר החי:** ${sheetItems.length.toLocaleString("he-IL")} מק"טים פעילים
@@ -366,6 +379,9 @@ export async function buildProductMediaPrompt(): Promise<string> {
 מדגם מוצרי ליבה זמינים מיידית (שאר ${sheetItems.length} הפריטים נשלפים אוטומטית לפי השאילתה שלך):
 ${featuredLines.join("\n")}
 `
+
+  cachedMediaPrompt = { text: promptText, cachedAt: Date.now() }
+  return promptText
 }
 
 /**

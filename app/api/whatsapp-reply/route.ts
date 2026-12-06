@@ -1,22 +1,11 @@
-import { GoogleGenAI } from "@google/genai"
 import { NextRequest, NextResponse } from "next/server"
+import {
+  generateGeminiWithRotation,
+  hasConfiguredGeminiKeys,
+} from "@/lib/gemini-client.server"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
-
-function getGenAIClient(): GoogleGenAI | null {
-  const rawKeys = process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY || ""
-  const apiKey = rawKeys.split(",")[0]?.trim() || process.env.GEMINI_API_KEY
-  if (!apiKey) return null
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        "User-Agent": "aistudio-build",
-      },
-    },
-  })
-}
 
 export type WhatsAppBranchType = "materials" | "containers" | "pickup" | "pricing"
 
@@ -220,9 +209,7 @@ export async function POST(req: NextRequest) {
     const branchInfo = detectCoreBranch(clientText)
     const prompt = buildPromptTemplate(clientName, clientPhone, clientText)
 
-    const ai = getGenAIClient()
-    if (!ai) {
-      // חזרה לפולבק איכותי מובנה ללא שגיאה
+    if (!hasConfiguredGeminiKeys()) {
       const fallbackReply = generateDeterministicReply(clientName, clientText, branchInfo.branch)
       return NextResponse.json<WhatsAppReplyResponse>({
         success: true,
@@ -234,29 +221,18 @@ export async function POST(req: NextRequest) {
       })
     }
 
-    const modelsToTry = [
-      body.model || "gemini-flash-latest",
-      "gemini-flash-lite-latest",
-      "gemini-3.1-flash-lite",
-      "gemini-2.5-flash",
-      "gemini-1.5-flash",
-    ]
-
     let generatedReply: string | null = null
-
-    for (const m of modelsToTry) {
-      try {
-        const response = await ai.models.generateContent({
-          model: m,
-          contents: prompt,
-        })
-        if (response.text && response.text.trim().length > 10) {
-          generatedReply = response.text.trim()
-          break
-        }
-      } catch (err) {
-        console.warn(`Gemini attempt with ${m} failed in whatsapp-reply:`, err)
+    try {
+      const res = await generateGeminiWithRotation({
+        contents: prompt,
+        requestedModel: body.model,
+        lowLatencyThinking: true,
+      })
+      if (res.text && res.text.trim().length > 10) {
+        generatedReply = res.text.trim()
       }
+    } catch (err) {
+      console.warn("Gemini attempt failed in whatsapp-reply:", err)
     }
 
     if (!generatedReply) {

@@ -38,6 +38,7 @@ import {
   ACTIVE_SESSION_ID,
   messageDocumentToUIMessage,
 } from "@/lib/conversation-memory"
+import { getAuthHeaders } from "@/lib/firebase-auth"
 import { seedFirestoreConversations } from "@/lib/seed-conversations"
 import {
   AlertDialog,
@@ -355,11 +356,13 @@ export function ChatShell() {
 
         const deviceId = getOrCreateDeviceId()
         const targetUserId = currentSession?.userId || "user_rami_masarweh"
+        const authHeaders = await getAuthHeaders()
 
         const response = await fetch("/api/chat", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
+            ...authHeaders,
           },
           body: JSON.stringify({
             messages: [...messages, userMessage].map((m) => ({

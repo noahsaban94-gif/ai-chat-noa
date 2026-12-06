@@ -1,4 +1,13 @@
-import { GoogleGenAI } from "@google/genai"
+import {
+  streamGeminiWithRotation,
+  generateGeminiWithRotation,
+  hasConfiguredGeminiKeys,
+} from "@/lib/gemini-client.server"
+import {
+  lookupFastQaAnswer,
+  persistQaAnswer,
+  isCacheEligibleQuestion,
+} from "@/lib/noa-qa-cache"
 import { HISTORICAL_63_CLIENTS, findBestClientMatch, searchClients } from "@/lib/historical-clients"
 import { TRAINING_PRODUCTS, findTrainingVideos } from "@/lib/training-videos"
 import { PRODUCT_MEDIA_CATALOG } from "@/lib/product-media"
@@ -32,23 +41,17 @@ import {
 } from "firebase/firestore"
 import type { AuthorizedUser } from "@/lib/types/device-auth"
 
-let aiClient: GoogleGenAI | null = null
-
-function getGenAI(): GoogleGenAI {
-  if (!aiClient) {
-    const rawKeys = process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY || ""
-    const apiKey = rawKeys.split(",")[0]?.trim() || process.env.GEMINI_API_KEY
-    aiClient = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          "User-Agent": "aistudio-build",
-        },
-      },
-    })
-  }
-  return aiClient
+interface VerifiedChatUser {
+  userId: string
+  name: string
+  role: string
+  phone: string
+  boundDeviceModel?: string | null
+  boundDeviceId?: string | null
 }
+
+const VERIFIED_DEVICE_CACHE_TTL_MS = 60 * 1000
+const verifiedDeviceCache = new Map<string, { user: VerifiedChatUser; cachedAt: number }>()
 
 const STATIC_LOGISTICS_CATALOG = [
   // --- אגרגטים ותפזורת בלות ---
@@ -831,41 +834,25 @@ interface ChatMessage {
  */
 async function generateWithProviderFallback(
   systemInstruction: string,
-  messages: ChatMessage[]
+  messages: ChatMessage[],
+  requestedModel?: string
 ): Promise<string> {
-  // 1. ניסיון ראשי: Gemini עם שרשרת מודלים זמינים
-  if (process.env.GEMINI_API_KEY) {
+  // 1. ניסיון ראשי: Gemini עם רוטציית מפתחות ומודלים פעילים
+  if (hasConfiguredGeminiKeys()) {
     try {
-      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-      const contents = messages.map(m => ({
-        role: m.role === "assistant" ? "model" : "user",
+      const contents = messages.map((m) => ({
+        role: m.role === "assistant" ? ("model" as const) : ("user" as const),
         parts: [{ text: m.content }],
-      }));
-
-      const fallbackModels = [
-        "gemini-4-hydrogen",
-        "gemini-3.1-flash-lite",
-        "gemini-flash-lite-latest",
-        "gemini-3.5-flash-lite",
-        "gemini-flash-latest",
-        "gemini-3.8-flash",
-      ];
-
-      for (const mName of fallbackModels) {
-        try {
-          const res = await ai.models.generateContent({
-            model: mName,
-            contents,
-            config: { systemInstruction },
-          });
-
-          if (res.text) return res.text;
-        } catch {
-          // מנסה את המודל הבא ברשימה
-        }
-      }
+      }))
+      const res = await generateGeminiWithRotation({
+        contents,
+        systemInstruction,
+        requestedModel,
+        lowLatencyThinking: true,
+      })
+      if (res.text) return res.text
     } catch {
-      console.warn("Gemini provider fallback exhausted, moving to OpenAI...");
+      console.warn("Gemini provider fallback exhausted, moving to OpenAI/Anthropic...")
     }
   }
 
@@ -943,11 +930,11 @@ const generateMultiProviderFallback = generateWithProviderFallback;
  */
 export async function POST(req: Request) {
   try {
-    // אתחול והבטחת קיום קולקציית הזיכרון בענן כבר בפנייה הראשונה
-    await ensureLearnedKnowledgeBootstrapped()
+    // אתחול רקע לא-חוסם של מאגר הזיכרון
+    void ensureLearnedKnowledgeBootstrapped()
 
     const body = await req.json().catch(() => ({}))
-    const { messages, currentDate, currentTime, userId, deviceId } = body
+    const { messages, currentDate, currentTime, userId, deviceId, model: requestedModel } = body
 
     if (!messages || !Array.isArray(messages)) {
       return new Response(JSON.stringify({ error: "Invalid request: messages array required" }), {
@@ -956,28 +943,31 @@ export async function POST(req: Request) {
       })
     }
 
-    // 🔒 מנגנון נעילת מכשיר (Device Binding) ומניעת התחזות
+    const authHeader = req.headers.get("authorization") || ""
+    const bearerToken = /^Bearer\s+/i.test(authHeader)
+      ? authHeader.replace(/^Bearer\s+/i, "").trim()
+      : undefined
+
+    // 🔒 מנגנון נעילת מכשיר (Device Binding) עם מטמון 60 שניות למניעת השהיות
     const clientIp = req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || "unknown-ip"
     const userAgent = req.headers.get("user-agent") || ""
-    let verifiedUser: {
-      userId: string
-      name: string
-      role: string
-      phone: string
-      boundDeviceModel?: string | null
-      boundDeviceId?: string | null
-    } | null = null
+    const targetUserId = userId || "user_rami_masarweh"
+    const deviceCacheKey = `${targetUserId}:${deviceId || "none"}`
+    let verifiedUser: VerifiedChatUser | null = null
 
-    if (db) {
+    const cachedDevice = deviceId ? verifiedDeviceCache.get(deviceCacheKey) : undefined
+    if (cachedDevice && Date.now() - cachedDevice.cachedAt < VERIFIED_DEVICE_CACHE_TTL_MS) {
+      verifiedUser = cachedDevice.user
+    } else if (db) {
       try {
-        const targetUserId = userId || "user_rami_masarweh"
         const userDocRef = doc(db, "authorized_users", targetUserId)
-        const userSnap = await getDoc(userDocRef)
+        const userSnap = await Promise.race([
+          getDoc(userDocRef),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 900)),
+        ])
 
-        if (userSnap.exists()) {
+        if (userSnap && userSnap.exists()) {
           const userData = userSnap.data() as AuthorizedUser
-
-          // איסוף כל מזהי המכשירים המאושרים
           const allowedDevices: string[] = Array.isArray(userData.allowedDeviceIds)
             ? [...userData.allowedDeviceIds]
             : []
@@ -985,11 +975,9 @@ export async function POST(req: Request) {
             allowedDevices.push(userData.boundDeviceId)
           }
 
-          // בדיקה האם המשתמש כבר הופעל
           if (!userData.isActivated || allowedDevices.length === 0) {
-            // עבור ראמי בסביבת הפיתוח - נעילת מכשיר אוטומטית אם טרם הופעל
             if (targetUserId === "user_rami_masarweh" && deviceId) {
-              await updateDoc(userDocRef, {
+              void updateDoc(userDocRef, {
                 boundDeviceId: deviceId,
                 boundDeviceModel: "מכשיר מנהל ראשי (Samsung/Workstation)",
                 allowedDeviceIds: arrayUnion(deviceId),
@@ -997,7 +985,7 @@ export async function POST(req: Request) {
                 activationToken: null,
                 boundAt: serverTimestamp(),
                 lastAccessAt: serverTimestamp(),
-              })
+              }).catch(() => {})
               verifiedUser = {
                 userId: userData.userId,
                 name: userData.name,
@@ -1023,25 +1011,18 @@ export async function POST(req: Request) {
               )
             }
           } else {
-            // בדיקה האם ה-deviceId הנוכחי כלול במערך allowedDeviceIds
             let isDeviceAuthorized = Boolean(deviceId && allowedDevices.includes(deviceId))
 
             if (!isDeviceAuthorized && targetUserId === "user_rami_masarweh" && deviceId) {
-              // בסביבת AI Studio / תפעול שוטף של ראמי - אישור מכשיר וצימוד אוטומטי למנהל המערכת
-              try {
-                await updateDoc(userDocRef, {
-                  allowedDeviceIds: arrayUnion(deviceId),
-                  lastAccessAt: serverTimestamp(),
-                })
-                isDeviceAuthorized = true
-              } catch (e) {
-                console.warn("Could not auto-add deviceId for Rami:", e)
-              }
+              void updateDoc(userDocRef, {
+                allowedDeviceIds: arrayUnion(deviceId),
+                lastAccessAt: serverTimestamp(),
+              }).catch(() => {})
+              isDeviceAuthorized = true
             }
 
             if (!isDeviceAuthorized) {
-              // מכשיר לא מאושר - נדרש אימות OTP / צימוד מכשיר נוסף
-              await addDoc(collection(db, "security_alerts"), {
+              void addDoc(collection(db, "security_alerts"), {
                 userId: userData.userId,
                 userName: userData.name,
                 attemptedDeviceId: deviceId || "unknown",
@@ -1069,8 +1050,7 @@ export async function POST(req: Request) {
               )
             }
 
-            // עדכון זמן גישה אחרון
-            await updateDoc(userDocRef, {
+            void updateDoc(userDocRef, {
               lastAccessAt: serverTimestamp(),
             }).catch(() => {})
 
@@ -1084,8 +1064,8 @@ export async function POST(req: Request) {
             }
           }
         }
-      } catch (authErr) {
-        // התעלמות משגיאות הרשאות או בדיקת מכשיר בסביבת פיתוח/הדגמה
+      } catch {
+        // התעלמות משגיאות הרשאות בסביבת פיתוח
       }
     }
 
@@ -1099,13 +1079,72 @@ export async function POST(req: Request) {
         boundDeviceId: deviceId || "dev_saban_default",
       }
     }
+    if (deviceId) {
+      verifiedDeviceCache.set(deviceCacheKey, { user: verifiedUser, cachedAt: Date.now() })
+    }
+
+    const latestUserObj = [...messages]
+      .reverse()
+      .find((m: { role: string; content?: string; imageData?: string }) => m.role === "user")
+    const latestUserMessage = (latestUserObj?.content || "").trim()
+    const hasImage = Boolean(
+      latestUserObj?.imageData &&
+        typeof latestUserObj.imageData === "string" &&
+        latestUserObj.imageData.startsWith("data:image/")
+    )
+
+    // זיהוי כוונה וטריגרי לימוד מראש לפני פנייה למודלים
+    const intentClassification = classifyChatIntent(latestUserMessage, messages)
+    const trigger = detectAndExtractLearningTrigger(latestUserMessage)
+    const isOneSignalCommand = /onesignal|דחיפת התראה|התראה למערכת/i.test(latestUserMessage)
+
+    // ⚡ שכבת שליפה מהירה (0 קריאות Gemini!):
+    // בדיקת מטמון (זיכרון -> Firestore -> מנוע דטרמיניסטי -> גיליון לוג_שאלות_ותשובות)
+    if (!trigger.isLearningTrigger && !isOneSignalCommand && !hasImage) {
+      const qaLookup = await lookupFastQaAnswer(latestUserMessage, {
+        intent: intentClassification.intent,
+        hasImage,
+        messageCount: messages.length,
+        isLearningTrigger: false,
+        firebaseIdToken: bearerToken,
+      })
+
+      if (qaLookup.hit && qaLookup.record) {
+        const hitHeaders: Record<string, string> = {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          "X-Noa-Intent": intentClassification.intent,
+          "X-Noa-Sub-Intent": intentClassification.subIntent,
+          "X-Noa-Cache": "HIT",
+          "X-Noa-Cache-Source": qaLookup.record.source,
+          "X-Noa-Cache-Key": qaLookup.record.cacheKey,
+          "X-Noa-AI-Saved": "true",
+        }
+
+        // אם התשובה נוצרה מהמנוע הדטרמיניסטי או לראשונה — נשמור ברקע ל-Firestore ולגיליון לוג_שאלות_ותשובות
+        if (qaLookup.record.source === "DETERMINISTIC_KNOWLEDGE") {
+          void persistQaAnswer({
+            question: latestUserMessage,
+            answer: qaLookup.record.answer,
+            source: "DETERMINISTIC_KNOWLEDGE",
+            intent: intentClassification.intent,
+            subIntent: intentClassification.subIntent,
+            sku: qaLookup.record.sku,
+            userName: verifiedUser.name,
+            aiSaved: true,
+            firebaseIdToken: bearerToken,
+          }).catch(() => {})
+        }
+
+        return new Response(qaLookup.record.answer, { headers: hitHeaders })
+      }
+    }
 
     // בדיקת קיום מפתח API כלשהו בסביבת השרת (Gemini / OpenAI / Anthropic)
     const hasKey =
-      process.env.GEMINI_API_KEYS ||
-      process.env.GEMINI_API_KEY ||
-      process.env.OPENAI_API_KEY ||
-      process.env.ANTHROPIC_API_KEY
+      hasConfiguredGeminiKeys() ||
+      Boolean(process.env.OPENAI_API_KEY) ||
+      Boolean(process.env.ANTHROPIC_API_KEY)
 
     if (!hasKey) {
       return new Response(
@@ -1131,7 +1170,7 @@ export async function POST(req: Request) {
         const commaIndex = msg.imageData.indexOf(",")
         if (commaIndex !== -1) {
           const mimeMatch = msg.imageData.substring(0, commaIndex).match(/data:(.*?);/)
-          const mimeType = mimeMatch ? mimeMatch : "image/jpeg"
+          const mimeType = mimeMatch?.[1] || "image/jpeg"
           const base64Data = msg.imageData.substring(commaIndex + 1)
           parts.push({
             inlineData: {
@@ -1163,7 +1202,6 @@ export async function POST(req: Request) {
       })
     }
 
-    // Ensure first message is from user
     if (contents[0].role === "model") {
       contents.unshift({
         role: "user",
@@ -1218,8 +1256,6 @@ export async function POST(req: Request) {
       currentPhaseDescription = "18:00 ואילך (חזרה לטייבה, זמן משפחה, מצב פיתוח, ארכיטקטורה וקוד): היי שותפה טכנית מלאה ברמת קוד, ארכיטקטורה ו-Clean Code של מערכת סידור ח.סבן חומרי בנין."
     }
 
-    // Check if the latest user message matches any historical client
-    const latestUserMessage = [...messages].reverse().find((m: { role: string; content: string }) => m.role === "user")?.content || ""
     const matchedClient = findBestClientMatch(latestUserMessage)
     const matchingClients = !matchedClient && latestUserMessage.length > 2 ? searchClients(latestUserMessage) : []
 
@@ -1251,143 +1287,116 @@ ${matchingClients.map((c) => `- לקוח קומקס ${c.comaxId}: ${c.name} (${c
 `
     }
 
-    // 🔥 שליפת נתוני אמת חיים מ-Firestore (הזמנות עבר + מק"טים מותאמים)
-    let firestoreContextPrompt = ""
-
-    const targetComaxId = matchedClient?.comaxId || ""
-    const targetClientName = matchedClient?.name || latestUserMessage
-
-    // 1. שליפת הזמנות עבר של הלקוח מ-Firestore
-    const pastOrders = await getClientPastOrdersFromFirestore(targetComaxId || targetClientName)
-    if (pastOrders.length > 0) {
-      firestoreContextPrompt += `
-### 📜 היסטוריית הזמנות עבר מתוך קולקציית orders ב-Firestore (מערכת מאוחדת):
-${pastOrders.map((o) => `- **הזמנה ${o.orderId}** (${o.date}) | מחסן: ${o.warehouse} \vert{} נהג: ${o.driver}
-  פירוט מוצרים שסופקו: ${o.products}
-  סטטוס אספקה: ${o.status || "סופק"}`).join("\n")}
-`
-    }
-
-    // 2. איתור מק"טים רלוונטיים מתוך קולקציית logistics_catalog ב-Firestore
-    const catalogMatches = await matchCatalogFromFirestore(latestUserMessage)
-    if (catalogMatches.length > 0) {
-      firestoreContextPrompt += `
-### 📦 מק"טים רשמיים שזוהו מתוך קולקציית logistics_catalog ב-Firestore:
-${catalogMatches.map((c) => `- מק"ט: **${c.sku}** | מוצר: ${c.name} \vert{} מחסן: ${c.warehouse} | פקדון בלה: ${c.requiresBela ? "חובה (60002)" : "פטור"} \vert{} פקדון משטח: ${c.requiresPallet ? "חובה (60060)" : "פטור"}`).join("\n")}
-`
-    }
-
-    // Handle OneSignal push requests directly if requested
-    let oneSignalStatusNote = ""
-    if (/onesignal|דחיפת התראה|התראה למערכת/i.test(latestUserMessage)) {
-      const appId = process.env.ONESIGNAL_APP_ID?.trim()
-      const apiKey = process.env.ONESIGNAL_REST_API_KEY?.trim()
-      try {
-        const pushResult = await sendOneSignalPush({
-          appId,
-          apiKey,
-          message: latestUserMessage,
-          title: "נועה AI ❤️ | ח. סבן חומרי בניין",
-        })
-        if (pushResult.success) {
-          oneSignalStatusNote = `\n\n### 🔔 סטטוס דחיפת התראה ל-OneSignal:
-- ההתראה נדחפה בהצלחה למערכת OneSignal עם חותמת מענה רשמית מנועה!
-- מזהה התראה (Notification ID): ${pushResult.id || "מאושר"}
-- נמענים רשומים: ${pushResult.recipients || 0}
-- שיטת אימות שנבחרה: ${pushResult.authUsed || "Key"}
-- צייני לראמי בביטחון ובחום שההתראה נדחפה בהצלחה למערכת עם חותמת רשמית וזמן מדויק.`
-        } else {
-          oneSignalStatusNote = `\n\n### 🔔 סטטוס דחיפת התראה ל-OneSignal:
-- סטטוס תגובה משרתי OneSignal: ${JSON.stringify(pushResult.error)}
-- צייני לראמי את הפרטים.`
-        }
-      } catch (e: unknown) {
-        const errMsg = e instanceof Error ? e.message : String(e)
-        oneSignalStatusNote = `\n\n### 🔔 סטטוס דחיפת התראה ל-OneSignal:
-- כשל תקשורת מול OneSignal: ${errMsg}`
-      }
-    }
-
-    // Training Videos and Technical Demonstrations
-    const matchedTrainingVideos = findTrainingVideos(latestUserMessage)
-    const isVideoOrTechnical = /סרטון|וידאו|הדרכה|יוטיוב|youtube|video|מדריך|איך ליישם|איך להרכיב|איך לפרוק|איטום|גבס|מנוף|דבק|סיקה/i.test(latestUserMessage)
-
-    const trainingVideosWithUrls = TRAINING_PRODUCTS.filter((p) => Boolean(p.youtubeUrl))
-    const matchedVideosWithUrls = matchedTrainingVideos.filter((v) => Boolean(v.youtubeUrl))
-
-    const trainingVideosPrompt = `
-### 🎥 הצגת סרטוני וידאו והדרכות מקצועיות:
-כאשר המשתמש מבקש סרטון, או כאשר מדובר בהדרכה טכנית (למשל: יישום איטום סיקה, הרכבת מחיצות גבס, בטיחות מנוף, דבק קרמיקה, טיח תרמי, ברזל ורשתות):
-- צרפי את קישור היוטיוב המלא בשורה נפרדת:
-https://www.youtube.com/watch?v=[VIDEO_ID]
-- הממשק יזהה את הקישור אוטומטית ויציג אותו כנגן וידאו מובנה בתוך השיחה.
-- לעולם אל תצרפי את הקישור בתוך משפט; מקמי אותו בשורה נפרדת עם שורות ריקות מעליו ומתחתיו.
-
-מאגר סרטוני מוצרים לדוגמה לשליפה לפי מילות מפתח:
-${trainingVideosWithUrls.map((p) => `- מוצר: **${p.name}** (מק"ט: ${p.sku}) | מילות מפתח: [${p.keywords.slice(0, 6).join(", ")}]
-  קישור יוטיוב רשמי: ${p.youtubeUrl}
-  שלבים מרכזיים: ${p.keyTechnicalSteps.slice(0, 2).join("; ")}`).join("\n")}
-${
-  matchedVideosWithUrls.length > 0
-    ? `\n### 💡 סרטון הדרכה שנמצא בהתאמה ישירה להודעה:
-${matchedVideosWithUrls.slice(0, 2).map((v) => `* **${v.name}**
-  קישור להטמעה בשורה נפרדת:
-  ${v.youtubeUrl}
-  דגשים טכניים: ${v.keyTechnicalSteps.join(" | ")}
-  בטיחות: ${(v.safetyNotes || []).join(" | ")}`).join("\n")}`
-    : ""
-}
-`
-
-    const productMediaPrompt = await buildProductMediaPrompt()
-    const targetedProductSnippet = await buildTargetedProductMediaSnippet(latestUserMessage)
-
-    // 🎯 זיהוי כוונה: הפרדה חדה בין הדרכת נציגי דלפק לבין תפעול לוגיסטי/חמ"ל/וואטסאפ
-    const intentClassification = classifyChatIntent(latestUserMessage, messages)
     const recentUserTurns = messages
       .filter((m: { role: string; content: string }) => m.role === "user")
       .slice(0, -1)
       .map((m: { role: string; content: string }) => m.content)
 
-    const counterBundle =
+    const targetComaxId = matchedClient?.comaxId || ""
+    const targetClientName = matchedClient?.name || latestUserMessage
+    const shouldFetchOrders = Boolean(
+      matchedClient || /הזמנ|היסטורי|שחזר|לקוח|אתר|קומקס|סופק/i.test(latestUserMessage)
+    )
+
+    // ⚡ הרצה מקבילית של כל שליפות ההקשר (Promise.all) במקום המתנה טורית איטית
+    const learningPromise =
+      trigger && trigger.isLearningTrigger && trigger.rule
+        ? saveLearnedFact(trigger.rule, trigger.category, trigger.entity)
+            .then((savedDocId) => `
+### ⚡ אירוע למידה בזמן אמת מהודעה זו:
+- ראמי לימד אותך כרגע כלל חדש: "${trigger.rule}"
+- קטגוריה שסווגה: ${trigger.category}${trigger.entity ? ` | ישות מזוהה: ${trigger.entity}` : ""}
+- הכלל נצרב ונשמר בהצלחה בענן Firestore (מזהה מסמך: ${savedDocId}) במאגר הזיכרון לכל השיחות הבאות.
+- **הנחיית אישור לראמי:** אשרי לו בחום ובביטחון שהכלל נצרב בזיכרון הקבוע שלך בענן.`)
+            .catch(() => "")
+        : Promise.resolve("")
+
+    const [
+      learningConfirmationNote,
+      pastOrders,
+      catalogMatches,
+      productMediaPrompt,
+      targetedProductSnippet,
+      counterBundle,
+      oneSignalResult,
+    ] = await Promise.all([
+      learningPromise,
+      shouldFetchOrders ? getClientPastOrdersFromFirestore(targetComaxId || targetClientName) : Promise.resolve([]),
+      matchCatalogFromFirestore(latestUserMessage),
+      buildProductMediaPrompt(),
+      buildTargetedProductMediaSnippet(latestUserMessage),
       intentClassification.intent === "counter_sales_training"
-        ? await retrieveVerifiedCounterKnowledge(
-            latestUserMessage,
-            recentUserTurns,
-            intentClassification.intent
-          )
-        : null
+        ? retrieveVerifiedCounterKnowledge(latestUserMessage, recentUserTurns, intentClassification.intent)
+        : Promise.resolve(null),
+      isOneSignalCommand
+        ? sendOneSignalPush({
+            appId: process.env.ONESIGNAL_APP_ID?.trim(),
+            apiKey: process.env.ONESIGNAL_REST_API_KEY?.trim(),
+            message: latestUserMessage,
+            title: "נועה AI ❤️ | ח. סבן חומרי בניין",
+          }).catch((e: unknown) => ({ success: false, error: e instanceof Error ? e.message : String(e) }))
+        : Promise.resolve(null),
+    ])
+
+    const activeLearnedRules = await getActiveLearnedKnowledge(25)
+
+    let firestoreContextPrompt = ""
+    if (pastOrders.length > 0) {
+      firestoreContextPrompt += `
+### 📜 היסטוריית הזמנות עבר מתוך קולקציית orders ב-Firestore (מערכת מאוחדת):
+${pastOrders.map((o) => `- **הזמנה ${o.orderId}** (${o.date}) | מחסן: ${o.warehouse} | נהג: ${o.driver}
+  פירוט מוצרים שסופקו: ${o.products}
+  סטטוס אספקה: ${o.status || "סופק"}`).join("\n")}
+`
+    }
+
+    if (catalogMatches.length > 0) {
+      firestoreContextPrompt += `
+### 📦 מק"טים רשמיים שזוהו מתוך קולקציית logistics_catalog / הגיליון:
+${catalogMatches.map((c) => `- מק"ט: **${c.sku}** | מוצר: ${c.name} | מחסן: ${c.warehouse} | פקדון בלה: ${c.requiresBela ? "חובה (60002)" : "פטור"} | פקדון משטח: ${c.requiresPallet ? "חובה (60060)" : "פטור"}`).join("\n")}
+`
+    }
+
+    let oneSignalStatusNote = ""
+    if (oneSignalResult) {
+      if ("success" in oneSignalResult && oneSignalResult.success) {
+        const res = oneSignalResult as { id?: string; recipients?: number; authUsed?: string }
+        oneSignalStatusNote = `\n\n### 🔔 סטטוס דחיפת התראה ל-OneSignal:
+- ההתראה נדחפה בהצלחה למערכת OneSignal (ID: ${res.id || "מאושר"}, נמענים: ${res.recipients || 0}, אימות: ${res.authUsed || "Key"}).`
+      } else {
+        oneSignalStatusNote = `\n\n### 🔔 סטטוס דחיפת התראה ל-OneSignal:
+- תגובת OneSignal: ${JSON.stringify(oneSignalResult)}`
+      }
+    }
+
+    // Training Videos and Technical Demonstrations
+    const matchedTrainingVideos = findTrainingVideos(latestUserMessage)
+    const trainingVideosWithUrls = TRAINING_PRODUCTS.filter((p) => Boolean(p.youtubeUrl))
+    const matchedVideosWithUrls = matchedTrainingVideos.filter((v) => Boolean(v.youtubeUrl))
+
+    const trainingVideosPrompt = `
+### 🎥 הצגת סרטוני וידאו והדרכות מקצועיות:
+כאשר המשתמש מבקש סרטון או הדרכה טכנית — צרפי את קישור היוטיוב בשורה נפרדת לחלוטין עם שורות ריקות מעליו ומתחתיו.
+מאגר סרטוני מוצרים:
+${trainingVideosWithUrls.slice(0, 8).map((p) => `- **${p.name}** (מק"ט: ${p.sku}): ${p.youtubeUrl}`).join("\n")}
+${
+  matchedVideosWithUrls.length > 0
+    ? `\n### 💡 סרטון הדרכה תואם להודעה:\n${matchedVideosWithUrls
+        .slice(0, 2)
+        .map((v) => `* **${v.name}**\n  ${v.youtubeUrl}\n  דגשים: ${v.keyTechnicalSteps.join(" | ")}`)
+        .join("\n")}`
+    : ""
+}
+`
 
     if (counterBundle) {
       counterBundle.subIntent = intentClassification.subIntent
     }
 
-    // 🧠 מנגנון זיכרון ארוך-טווח ולמידה רציפה משיחה (Autonomous Long-Term Memory)
-    const trigger = detectAndExtractLearningTrigger(latestUserMessage)
-    let learningConfirmationNote = ""
-
-    if (trigger && trigger.isLearningTrigger && trigger.rule) {
-      console.log("🎯 זוהה טריגר לימוד, מתחיל שמירה:", trigger)
-      try {
-        const savedDocId = await saveLearnedFact(trigger.rule, trigger.category, trigger.entity)
-        learningConfirmationNote = `
-### ⚡ אירוע למידה בזמן אמת מהודעה זו:
-- ראמי לימד אותך כרגע כלל חדש: "${trigger.rule}"
-- קטגוריה שסווגה: ${trigger.category}${trigger.entity ? ` | ישות מזוהה: ${trigger.entity}` : ""}
-- הכלל נצרב ונשמר בהצלחה בענן Firestore (מזהה מסמך: ${savedDocId}) במאגר הזיכרון לכל השיחות הבאות.
-- **הנחיית אישור לראמי:** אשרי לו בחום ובביטחון שהכלל נצרב בזיכרון הקבוע שלך בענן (למשל: "רשמתי לפניי וצרבתי בזיכרון הקבוע — החל מעכשיו אני איישם כלל זה בכל סידורי העבודה והמענה").`
-      } catch (err) {
-        console.error("❌ שגיאה בשמירת כלל חדש בשיחה ל-Firestore:", err)
-      }
-    }
-
-    // שליפת כל הכללים הפעילים מ-Firestore
-    const activeLearnedRules = await getActiveLearnedKnowledge(40)
     let learnedMemoryPrompt = ""
-    if (activeLearnedRules.length > 0) {
+    if (activeLearnedRules.length > 0 || learningConfirmationNote) {
       learnedMemoryPrompt = `
 ### 🧠 ידע ונסיון נצבר שנלמד משיחות קודמות עם ראמי (Learned Memory):
-להלן כללים עסקיים, עדכוני לקוחות, מחירונים והנחיות שטח שראמי לימד אותך ישירות בצ'אט לאורך הזמן. עליך לציית לכללים אלו בעדיפות עליונה בכל מענה וסידור עבודה:
 ${activeLearnedRules.join("\n")}
 ${learningConfirmationNote}
 `
@@ -1536,35 +1545,16 @@ rami_personal_dna: {
 ---
 
 ### 📂 מקור המידע הקשיח ללקוחות (Single Source of Truth):
-קובץ historicalClients.ts ומאגר Firestore הם מקורות האמת של לקוחות ואתרי החברה.
-להלן נתוני 63 הלקוחות הרשמיים המלאים:
-${JSON.stringify(
-  HISTORICAL_63_CLIENTS.map((c) => ({
-    id: c.id,
-    comaxId: c.comaxId,
-    name: c.name,
-    city: c.city,
-    address: c.address,
-    district: c.district,
-    contactName: c.contactName,
-    contactPhone: c.contactPhone,
-    lat: c.lat,
-    lng: c.lng,
-    status: c.status,
-    craneBarcode: c.craneBarcode,
-    flatbedBarcode: c.flatbedBarcode,
-    craneUnloadMinutes: c.craneUnloadMinutes,
-    flatbedUnloadMinutes: c.flatbedUnloadMinutes,
-    paymentTerms: c.paymentTerms,
-    surchargePercent: c.surchargePercent,
-    basePriceNis: c.basePriceNis,
-    observations: c.observations,
-    riskDetails: c.riskDetails,
-    preferredDeliveryHours: c.preferredDeliveryHours,
-  }))
-)}
-
-${matchedClientPrompt}
+${
+  matchedClientPrompt
+    ? matchedClientPrompt
+    : shouldFetchOrders
+    ? `אינדקס 63 הלקוחות הרשמיים:\n${HISTORICAL_63_CLIENTS.map(
+        (c) =>
+          `${c.comaxId} | ${c.name} | ${c.address}, ${c.city} | ${c.contactPhone} | מנוף:${c.craneBarcode} פלטה:${c.flatbedBarcode} | ${c.paymentTerms}${c.status === "problematic" ? " ⚠️בעייתי" : ""}`
+      ).join("\n")}`
+    : "מאגר 63 הלקוחות זמין בעת הזנת שם לקוח, מספר קומקס או כתובת אתר."
+}
 
 ---
 
@@ -1781,75 +1771,22 @@ ${matchedClientPrompt}
         ? counterTrainingSystemInstruction
         : `${logisticsSystemInstruction}\n${systemInstructionLegacyBody}`
 
-    let responseStream = null
-    let lastStreamError: unknown = null
+    let responseStream: AsyncIterable<{ text?: string }> | null = null
+    let modelUsed = "gemini-4-hydrogen"
 
-    // 1. ניסיון קריאה ב-Gemini (אם מוגדר מפתח GEMINI_API_KEYS או GEMINI_API_KEY)
-    if (process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY) {
+    // 1. ניסיון Stream מהיר ב-Gemini עם רוטציית מפתחות ו-ThinkingLevel.LOW
+    if (hasConfiguredGeminiKeys()) {
       try {
-        const ai = getGenAI()
-        const modelsToTry = [
-          "gemini-4-hydrogen",
-          "gemini-3.1-flash-lite",
-          "gemini-flash-lite-latest",
-          "gemini-3.5-flash-lite",
-          "gemini-flash-latest",
-          "gemini-3.8-flash",
-          "gemini-3.6-flash",
-        ]
-
-        for (const modelName of modelsToTry) {
-          for (let attempt = 0; attempt < 2; attempt++) {
-            try {
-              responseStream = await ai.models.generateContentStream({
-                model: modelName,
-                contents,
-                config: {
-                  systemInstruction,
-                },
-              })
-              if (responseStream) break
-            } catch (err: unknown) {
-              lastStreamError = err
-              const errMsg = err instanceof Error ? err.message : String(err)
-              const isUnavailable = errMsg.includes("503") || errMsg.includes("UNAVAILABLE")
-              if (isUnavailable && attempt === 0) {
-                await new Promise((resolve) => setTimeout(resolve, 600))
-                continue
-              }
-              console.warn(`Model ${modelName} stream init failed:`, errMsg)
-              break
-            }
-          }
-          if (responseStream) break
-        }
-
-        if (!responseStream) {
-          // ניסיון ישיר ללא streaming ב-Gemini
-          for (const modelName of modelsToTry) {
-            try {
-              const directRes = await ai.models.generateContent({
-                model: modelName,
-                contents,
-                config: { systemInstruction },
-              })
-              if (directRes.text) {
-                return new Response(directRes.text, {
-                  headers: {
-                    "Content-Type": "text/plain; charset=utf-8",
-                    "Cache-Control": "no-cache, no-transform",
-                    "X-Noa-Intent": intentClassification.intent,
-                    "X-Noa-Sub-Intent": intentClassification.subIntent,
-                  },
-                })
-              }
-            } catch (e) {
-              console.warn(`Direct generateContent with ${modelName} failed:`, e)
-            }
-          }
-        }
+        const streamRes = await streamGeminiWithRotation({
+          contents,
+          systemInstruction,
+          requestedModel: typeof requestedModel === "string" ? requestedModel : undefined,
+          lowLatencyThinking: true,
+        })
+        responseStream = streamRes.stream
+        modelUsed = streamRes.modelUsed
       } catch (geminiErr) {
-        console.warn("Gemini client error, moving to multi-provider fallback:", geminiErr)
+        console.warn("Gemini stream init failed, trying fallback:", geminiErr)
       }
     }
 
@@ -1858,20 +1795,46 @@ ${matchedClientPrompt}
       "Cache-Control": "no-cache, no-transform",
       "X-Noa-Intent": intentClassification.intent,
       "X-Noa-Sub-Intent": intentClassification.subIntent,
+      "X-Noa-Cache": "MISS",
+      "X-Noa-Model": modelUsed,
+    }
+
+    const cacheEligibility = isCacheEligibleQuestion(latestUserMessage, {
+      hasImage,
+      messageCount: messages.length,
+      isLearningTrigger: trigger.isLearningTrigger,
+    })
+
+    const schedulePersistAnswer = (answerText: string) => {
+      if (!answerText.trim() || !cacheEligibility.eligible) return
+      void persistQaAnswer({
+        question: latestUserMessage,
+        answer: answerText,
+        source: "GEMINI_AI",
+        intent: intentClassification.intent,
+        subIntent: intentClassification.subIntent,
+        userName: verifiedUser?.name || "ראמי מסארוה",
+        aiSaved: false,
+        firebaseIdToken: bearerToken,
+      }).catch(() => {})
     }
 
     if (!responseStream) {
-      // 2. Try multi-provider fallback (OpenAI / Anthropic if configured)
+      // 2. Try multi-provider fallback (Gemini non-stream with rotation -> OpenAI -> Anthropic)
       try {
-        const fallbackText = await generateMultiProviderFallback(systemInstruction, messages)
+        const fallbackText = await generateWithProviderFallback(
+          systemInstruction,
+          messages,
+          typeof requestedModel === "string" ? requestedModel : undefined
+        )
         if (fallbackText) {
+          schedulePersistAnswer(fallbackText)
           return new Response(fallbackText, { headers: responseHeaders })
         }
       } catch (multiErr) {
         console.warn("MultiProvider fallback failed:", multiErr)
       }
 
-      // 3. Graceful fallback message rather than uncaught 500 error
       const gracefulNotice = `**ראמי שלום,** 
 
 זיהיתי עומס רגעי בענן המודלים של גוגל. כל נתוני ההזמנות, המשאיות והמק"טים שמורים במערכת סידור ח.סבן חומרי בניין.
@@ -1902,29 +1865,17 @@ ${matchedClientPrompt}
           }
         } catch (streamErr) {
           console.warn("Streaming chunk iteration failed, trying direct fallback:", streamErr)
-          if (!fullGeneratedText.trim()) {
+          if (!fullGeneratedText.trim() && hasConfiguredGeminiKeys()) {
             try {
-              if (process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY) {
-                const ai = getGenAI()
-                for (const fallbackModel of ["gemini-4-hydrogen", "gemini-3.1-flash-lite", "gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.8-flash"]) {
-                  try {
-                    const directResponse = await ai.models.generateContent({
-                      model: fallbackModel,
-                      contents,
-                      config: {
-                        systemInstruction,
-                      },
-                    })
-                    const directText = directResponse.text || ""
-                    if (directText) {
-                      fullGeneratedText = directText
-                      controller.enqueue(encoder.encode(directText))
-                      break
-                    }
-                  } catch {
-                    // Try next model
-                  }
-                }
+              const directRes = await generateGeminiWithRotation({
+                contents,
+                systemInstruction,
+                requestedModel: typeof requestedModel === "string" ? requestedModel : undefined,
+                lowLatencyThinking: true,
+              })
+              if (directRes.text) {
+                fullGeneratedText = directRes.text
+                controller.enqueue(encoder.encode(directRes.text))
               }
             } catch (directErr) {
               console.error("Direct fallback failed:", directErr)
@@ -1938,6 +1889,9 @@ ${matchedClientPrompt}
         } finally {
           controller.close()
         }
+
+        // 💾 שמירת השאלה והתשובה בענן Firestore ובגיליון לוג_שאלות_ותשובות לחיסכון בשימוש מפתחות בעתיד
+        schedulePersistAnswer(fullGeneratedText)
 
         // 🔔 דחיפת התראה אוטומטית ל-OneSignal בסיום מענה נועה (רק כאשר מוגדר בשרת)
         if (

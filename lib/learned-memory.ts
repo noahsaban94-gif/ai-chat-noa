@@ -40,6 +40,17 @@ export interface ExtractedLearningTrigger {
 }
 
 let isBootstrapped = false
+let lastBootstrapAttemptAt = 0
+const BOOTSTRAP_RETRY_COOLDOWN_MS = 5 * 60 * 1000
+
+const LEARNED_CACHE_TTL_MS = 60 * 1000
+let cachedFormattedRules: { limitCount: number; data: string[]; cachedAt: number } | null = null
+let cachedLearnedRecords: { limitCount: number; data: LearnedFact[]; cachedAt: number } | null = null
+
+export function invalidateLearnedKnowledgeCache(): void {
+  cachedFormattedRules = null
+  cachedLearnedRecords = null
+}
 
 /**
  * שמירה פיזית מאובטחת בענן ב-Firestore
@@ -70,6 +81,7 @@ export async function saveLearnedFact(
       createdAt: serverTimestamp(),
     })
 
+    invalidateLearnedKnowledgeCache()
     console.log(`✅ [saveLearnedFact] נשמר בהצלחה ב-Firestore בענן! ID: ${docRef.id}`)
     return docRef.id
   } catch (error) {
@@ -254,10 +266,19 @@ function extractEntity(text: string): string | undefined {
  */
 export async function ensureLearnedKnowledgeBootstrapped(): Promise<boolean> {
   if (isBootstrapped) return true
+  const now = Date.now()
+  if (now - lastBootstrapAttemptAt < BOOTSTRAP_RETRY_COOLDOWN_MS) {
+    return false
+  }
+  lastBootstrapAttemptAt = now
 
   try {
     const colRef = collection(serverDb, "learned_knowledge")
-    const snap = await getDocs(query(colRef, firestoreLimit(1)))
+    const snap = await Promise.race([
+      getDocs(query(colRef, firestoreLimit(1))),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 900)),
+    ])
+    if (!snap) return false
 
     if (snap.empty) {
       console.log("🌱 [ensureLearnedKnowledgeBootstrapped] הקולקציה learned_knowledge ריקה. מבצע אתחול מסמך ראשון בענן...")
@@ -267,22 +288,28 @@ export async function ensureLearnedKnowledgeBootstrapped(): Promise<boolean> {
         "גלעד קדם"
       )
       console.log("🌱 [ensureLearnedKnowledgeBootstrapped] מסמך ראשון נשמר בהצלחה! הקולקציה זמינה ב-Firebase Console.")
-    } else {
-      console.log("🌱 [ensureLearnedKnowledgeBootstrapped] הקולקציה learned_knowledge קיימת ומאוכלסת ב-Firestore.")
     }
 
     isBootstrapped = true
     return true
   } catch (error) {
-    console.error("⚠️ [ensureLearnedKnowledgeBootstrapped] שגיאה בבדיקה/אתחול הקולקציה:", error)
+    console.warn("⚠️ [ensureLearnedKnowledgeBootstrapped] שגיאה בבדיקה/אתחול הקולקציה:", error)
     return false
   }
 }
 
 /**
- * שולף את כל הכללים שבהם isActive == true ממוינים לפי createdAt desc ומחזיר מערך מחרוזות
+ * שולף את כל הכללים שבהם isActive == true ממוינים לפי createdAt desc ומחזיר מערך מחרוזות (עם מטמון 60 שניות)
  */
 export async function getActiveLearnedKnowledge(limitCount = 40): Promise<string[]> {
+  if (
+    cachedFormattedRules &&
+    cachedFormattedRules.limitCount >= limitCount &&
+    Date.now() - cachedFormattedRules.cachedAt < LEARNED_CACHE_TTL_MS
+  ) {
+    return cachedFormattedRules.data.slice(0, limitCount)
+  }
+
   try {
     const colRef = collection(serverDb, "learned_knowledge")
     const q = query(
@@ -290,10 +317,13 @@ export async function getActiveLearnedKnowledge(limitCount = 40): Promise<string
       where("isActive", "==", true),
       firestoreLimit(limitCount * 2)
     )
-    const snap = await getDocs(q)
+    const snap = await Promise.race([
+      getDocs(q),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 1000)),
+    ])
 
-    if (snap.empty) {
-      return []
+    if (!snap || snap.empty) {
+      return cachedFormattedRules?.data.slice(0, limitCount) || []
     }
 
     const facts: LearnedFact[] = []
@@ -325,14 +355,22 @@ export async function getActiveLearnedKnowledge(limitCount = 40): Promise<string
       general: "כללי / תפעול",
     }
 
-    return facts.slice(0, limitCount).map((r, index) => {
+    const formatted = facts.slice(0, limitCount).map((r, index) => {
       const catBadge = categoryHebrew[r.category] || r.category || "כלל"
       const entityPart = r.entity ? ` [ישות: ${r.entity}]` : ""
       return `${index + 1}. [${catBadge}${entityPart}]: ${r.rule}`
     })
+
+    cachedFormattedRules = {
+      limitCount,
+      data: formatted,
+      cachedAt: Date.now(),
+    }
+
+    return formatted
   } catch (error) {
-    console.error("❌ [getActiveLearnedKnowledge] שגיאה בשליפת כללים מ-Firestore:", error)
-    return []
+    console.warn("❌ [getActiveLearnedKnowledge] שגיאה בשליפת כללים מ-Firestore:", error)
+    return cachedFormattedRules?.data.slice(0, limitCount) || []
   }
 }
 
@@ -340,6 +378,14 @@ export async function getActiveLearnedKnowledge(limitCount = 40): Promise<string
  * שליפת רשומות מלאות אם נדרש
  */
 export async function getActiveLearnedRecords(limitCount = 40): Promise<LearnedFact[]> {
+  if (
+    cachedLearnedRecords &&
+    cachedLearnedRecords.limitCount >= limitCount &&
+    Date.now() - cachedLearnedRecords.cachedAt < LEARNED_CACHE_TTL_MS
+  ) {
+    return cachedLearnedRecords.data.slice(0, limitCount)
+  }
+
   try {
     const colRef = collection(serverDb, "learned_knowledge")
     const q = query(
@@ -347,7 +393,14 @@ export async function getActiveLearnedRecords(limitCount = 40): Promise<LearnedF
       where("isActive", "==", true),
       firestoreLimit(limitCount * 2)
     )
-    const snap = await getDocs(q)
+    const snap = await Promise.race([
+      getDocs(q),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 1000)),
+    ])
+    if (!snap) {
+      return cachedLearnedRecords?.data.slice(0, limitCount) || []
+    }
+
     const facts: LearnedFact[] = []
 
     snap.forEach((d) => {
@@ -369,9 +422,16 @@ export async function getActiveLearnedRecords(limitCount = 40): Promise<LearnedF
       return timeB - timeA
     })
 
-    return facts.slice(0, limitCount)
+    const sliced = facts.slice(0, limitCount)
+    cachedLearnedRecords = {
+      limitCount,
+      data: sliced,
+      cachedAt: Date.now(),
+    }
+
+    return sliced
   } catch (err) {
-    console.error("❌ [getActiveLearnedRecords] שגיאה בשליפת רשומות:", err)
-    return []
+    console.warn("❌ [getActiveLearnedRecords] שגיאה בשליפת רשומות:", err)
+    return cachedLearnedRecords?.data.slice(0, limitCount) || []
   }
 }
