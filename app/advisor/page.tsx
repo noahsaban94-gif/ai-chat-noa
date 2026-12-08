@@ -1,15 +1,11 @@
-import type { Metadata } from "next"
 import { AdvisorShell } from "@/components/advisor/advisor-shell"
+import type { Metadata } from "next"
 
 export const metadata: Metadata = {
-  title: "נועה · חוויית לקוח | ח. סבן חומרי בניין",
-  description:
-    "יועצת דיגיטלית מקצועית לאיטום – נתיב לקוח נפרד מדלפק הפנים. ח. סבן חומרי בניין (1994) בע״מ",
+  title: "נועה AI · מדריכת דלפק חכמה | ח. סבן חומרי בניין",
+  description: "מדריכת דלפק חכמה לזיהוי מק״ט, מפרטים טכניים ומוצרים נדרשים ומשלימים",
 }
 
-/**
- * נתיב מקביל ל-/chat – אין ייבוא של ChatShell.
- */
 export default function AdvisorPage() {
   return <AdvisorShell />
 }

@@ -9,6 +9,12 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 
 export interface VideoBackgroundConfig {
   enabled: boolean
@@ -48,10 +54,22 @@ const PRESET_VIDEOS = [
 interface VideoBackgroundProps {
   isStreaming: boolean
   className?: string
+  settingsOpen?: boolean
+  onSettingsOpenChange?: (open: boolean) => void
+  showFloatingTrigger?: boolean
 }
 
-export function VideoBackground({ isStreaming, className = "" }: VideoBackgroundProps) {
+export function VideoBackground({
+  isStreaming,
+  className = "",
+  settingsOpen,
+  onSettingsOpenChange,
+  showFloatingTrigger = false,
+}: VideoBackgroundProps) {
   const [config, setConfig] = useState<VideoBackgroundConfig>(DEFAULT_CONFIG)
+  const [internalSettingsOpen, setInternalSettingsOpen] = useState(false)
+  const isSettingsModalOpen = settingsOpen !== undefined ? settingsOpen : internalSettingsOpen
+  const setIsSettingsModalOpen = onSettingsOpenChange || setInternalSettingsOpen
   const [isLoaded, setIsLoaded] = useState(false)
   const videoRef = useRef<HTMLVideoElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -205,7 +223,142 @@ export function VideoBackground({ isStreaming, className = "" }: VideoBackground
         </div>
       </div>
 
-      {/* Video Background Settings Trigger Button */}
+      {/* Video Background Settings Dialog (triggered from Header Dropdown -> רקע) */}
+      <Dialog open={isSettingsModalOpen} onOpenChange={setIsSettingsModalOpen}>
+        <DialogContent
+          id="video-background-settings-dialog"
+          className="max-w-sm p-5 bg-white rounded-2xl border border-stone-200 text-right font-sans"
+          dir="rtl"
+        >
+          <DialogHeader className="text-right pb-3 border-b border-stone-100">
+            <div className="flex items-center justify-between gap-2">
+              <DialogTitle className="flex items-center gap-2 font-semibold text-sm text-stone-900">
+                <Video className="w-4 h-4 text-teal-700" />
+                <span>רקע וידאו וחשיבת AI</span>
+              </DialogTitle>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => updateConfig({ enabled: !config.enabled })}
+                className="h-7 px-2 text-xs rounded-lg text-stone-600 hover:bg-stone-100 cursor-pointer"
+              >
+                {config.enabled ? (
+                  <span className="flex items-center gap-1 text-emerald-700 font-semibold">
+                    <Eye className="w-3.5 h-3.5" /> פעיל
+                  </span>
+                ) : (
+                  <span className="flex items-center gap-1 text-stone-400">
+                    <EyeOff className="w-3.5 h-3.5" /> כבוי
+                  </span>
+                )}
+              </Button>
+            </div>
+          </DialogHeader>
+
+          <div className="mt-2 space-y-3 text-right">
+            <div className="space-y-2">
+              <label className="text-xs font-medium text-stone-500 block">בחר סרטון רקע:</label>
+              <div className="grid grid-cols-1 gap-2">
+                {PRESET_VIDEOS.map((vid) => (
+                  <button
+                    key={vid.id}
+                    type="button"
+                    onClick={() => updateConfig({ selectedVideo: vid.id, enabled: true })}
+                    className={`flex items-center justify-between p-2.5 rounded-xl border text-right transition-all text-xs cursor-pointer ${
+                      config.selectedVideo === vid.id
+                        ? "border-teal-600 bg-teal-50/70 text-teal-950 font-semibold"
+                        : "border-stone-200 hover:border-stone-300 bg-stone-50/50 text-stone-700"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <div className={`w-3 h-3 rounded-full bg-gradient-to-tr ${vid.accent}`} />
+                      <span>{vid.hebrewName}</span>
+                    </div>
+                    {config.selectedVideo === vid.id && (
+                      <span className="text-[10px] font-bold text-teal-800">נבחר</span>
+                    )}
+                  </button>
+                ))}
+
+                {config.customVideoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => updateConfig({ selectedVideo: "custom", enabled: true })}
+                    className={`flex items-center justify-between p-2.5 rounded-xl border text-right transition-all text-xs cursor-pointer ${
+                      config.selectedVideo === "custom"
+                        ? "border-teal-600 bg-teal-50/70 text-teal-950 font-semibold"
+                        : "border-stone-200 hover:border-stone-300 bg-stone-50/50 text-stone-700"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <Layers className="w-3.5 h-3.5 text-stone-500" />
+                      <span>וידאו אישי שהועלה</span>
+                    </div>
+                    {config.selectedVideo === "custom" && (
+                      <span className="text-[10px] font-bold text-teal-800">נבחר</span>
+                    )}
+                  </button>
+                )}
+              </div>
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="video/*"
+                onChange={handleFileUpload}
+                className="hidden"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => fileInputRef.current?.click()}
+                className="w-full mt-1.5 h-8 text-xs border-dashed border-stone-300 text-stone-600 hover:text-stone-900 rounded-xl cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5 ml-1.5 text-stone-400" />
+                העלה קובץ וידאו נוסף (MP4)
+              </Button>
+            </div>
+
+            <div className="pt-3 border-t border-stone-100 space-y-2">
+              <label className="text-xs font-medium text-stone-500 block">אופן תצוגה:</label>
+              <div className="flex items-center justify-between bg-stone-50 p-2 rounded-xl text-xs">
+                <span className="text-stone-700">מוצג רק בזמן מענה/חשיבת AI</span>
+                <input
+                  type="checkbox"
+                  id="only-thinking-toggle-dialog"
+                  checked={config.onlyWhileThinking}
+                  onChange={(e) => updateConfig({ onlyWhileThinking: e.target.checked })}
+                  className="rounded text-teal-700 focus:ring-teal-600 h-4 w-4"
+                />
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-stone-100 space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-stone-500">שקיפות רקע ({Math.round(config.opacity * 100)}%)</span>
+                <Sliders className="w-3.5 h-3.5 text-stone-400" />
+              </div>
+              <input
+                type="range"
+                min="0.1"
+                max="0.65"
+                step="0.05"
+                value={config.opacity}
+                onChange={(e) => updateConfig({ opacity: Number.parseFloat(e.target.value) })}
+                className="w-full accent-teal-700 h-1.5 bg-stone-200 rounded-lg cursor-pointer"
+              />
+              <div className="flex justify-between text-[10px] text-stone-400 pt-0.5">
+                <span>מעודן (10%)</span>
+                <span>בולט (65%)</span>
+              </div>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Optional Video Background Floating Trigger Button */}
+      {showFloatingTrigger && (
       <div className="fixed bottom-5 left-4 z-20 hidden md:block">
         <Popover>
           <PopoverTrigger asChild>
@@ -365,6 +518,7 @@ export function VideoBackground({ isStreaming, className = "" }: VideoBackground
           </PopoverContent>
         </Popover>
       </div>
+      )}
     </>
   )
 }

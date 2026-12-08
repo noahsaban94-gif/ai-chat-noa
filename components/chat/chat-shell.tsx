@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect, useCallback, useRef, useMemo } from "react"
+import Link from "next/link"
 import {
   RotateCcw,
   Trash2,
@@ -12,6 +13,15 @@ import {
   CheckCircle2,
   Volume2,
   VolumeX,
+  ChevronDown,
+  Package,
+  MonitorSmartphone,
+  Inbox,
+  MessageCircle,
+  GitBranch,
+  Video,
+  Cloud,
+  LayoutGrid,
 } from "lucide-react"
 import { toast } from "sonner"
 import { MessageList } from "./message-list"
@@ -63,6 +73,14 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 
 // Data model for messages
 export interface Message {
@@ -147,6 +165,7 @@ export function ChatShell() {
   } | null>(null)
   const [isSyncingSheets, setIsSyncingSheets] = useState(false)
   const [isAcceptanceTestsOpen, setIsAcceptanceTestsOpen] = useState(false)
+  const [isVideoSettingsOpen, setIsVideoSettingsOpen] = useState(false)
   const [sheetsDialogOpen, setSheetsDialogOpen] = useState(false)
   const [unauthorizedDomainInfo, setUnauthorizedDomainInfo] = useState<{
     hostname: string
@@ -864,8 +883,12 @@ export function ChatShell() {
       className="relative flex flex-col h-dvh bg-stone-50 overflow-hidden"
       dir="rtl"
     >
-      {/* Background Video Layer */}
-      <VideoBackground isStreaming={isStreaming} />
+      {/* Background Video Layer & Controlled Dialog */}
+      <VideoBackground
+        isStreaming={isStreaming}
+        settingsOpen={isVideoSettingsOpen}
+        onSettingsOpenChange={setIsVideoSettingsOpen}
+      />
 
       {/* Top Header Bar */}
       <header
@@ -932,49 +955,147 @@ export function ChatShell() {
 
             <PWAInstallButton />
 
-            <Button
-              id="voice-auto-speak-toggle"
-              onClick={toggleAutoSpeak}
-              variant="ghost"
-              size="sm"
-              className={cn(
-                "h-8 px-2.5 rounded-lg font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer border",
-                autoSpeakEnabled
-                  ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200"
-                  : "bg-stone-100 hover:bg-stone-200 text-stone-600 border-stone-200",
-              )}
-              title={
-                autoSpeakEnabled
-                  ? "קול של נועה מופעל - לחץ להשתקה"
-                  : "קול של נועה מושתק - לחץ להפעלה אוטומטית"
-              }
-              aria-label={autoSpeakEnabled ? "השתקת קול נועה" : "הפעלת קול נועה"}
-            >
-              {autoSpeakEnabled ? (
-                <>
-                  <Volume2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  <span className="hidden sm:inline">קול פעיל</span>
-                </>
-              ) : (
-                <>
-                  <VolumeX className="w-3.5 h-3.5 text-stone-400 shrink-0" />
-                  <span className="hidden sm:inline">קול כבוי</span>
-                </>
-              )}
-            </Button>
+            {/* Downward Dropdown Menu containing all navigation & utility buttons */}
+            <DropdownMenu dir="rtl">
+              <DropdownMenuTrigger asChild>
+                <Button
+                  id="header-tools-dropdown-trigger"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 px-3 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-800 font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer border border-stone-200"
+                  aria-label="פתח תפריט כלים וניווט"
+                >
+                  <LayoutGrid className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                  <span>כלים ותפריט</span>
+                  <ChevronDown className="w-3.5 h-3.5 text-stone-500 shrink-0" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                side="bottom"
+                sideOffset={8}
+                className="w-56 bg-white border border-stone-200 rounded-xl shadow-lg p-1.5 text-right z-50"
+              >
+                <DropdownMenuLabel className="text-[11px] font-semibold text-stone-400 px-2 py-1">
+                  מודולים ומערכות
+                </DropdownMenuLabel>
 
-            <Button
-              id="clear-history-button"
-              onClick={handleStartNewSession}
-              variant="ghost"
-              size="sm"
-              className="h-8 px-3 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-800 font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer border border-stone-200"
-              aria-label="התחל שיחה חדשה ונקה היסטוריה"
-              title="מחיקת היסטוריית השיחה והתחלת סשן חדש"
-            >
-              <RotateCcw className="w-3.5 h-3.5 text-stone-500" />
-              <span>שיחה חדשה</span>
-            </Button>
+                <DropdownMenuItem asChild className="cursor-pointer rounded-lg text-xs font-medium text-stone-800 py-2">
+                  <Link href="/inventory" className="flex items-center gap-2.5 w-full">
+                    <Package className="w-4 h-4 text-teal-700 shrink-0" />
+                    <span>מאגר מלאי</span>
+                  </Link>
+                </DropdownMenuItem>
+
+                <DropdownMenuItem asChild className="cursor-pointer rounded-lg text-xs font-medium text-stone-800 py-2">
+                  <Link href="/kiosk" className="flex items-center gap-2.5 w-full">
+                    <MonitorSmartphone className="w-4 h-4 text-stone-600 shrink-0" />
+                    <span>קיוסק</span>
+                  </Link>
+                </DropdownMenuItem>
+
+                <DropdownMenuItem asChild className="cursor-pointer rounded-lg text-xs font-medium text-stone-800 py-2">
+                  <Link href="/kiosk/inquiries" className="flex items-center gap-2.5 w-full">
+                    <Inbox className="w-4 h-4 text-stone-600 shrink-0" />
+                    <span>פניות קיוסק</span>
+                  </Link>
+                </DropdownMenuItem>
+
+                <DropdownMenuItem asChild className="cursor-pointer rounded-lg text-xs font-medium text-stone-800 py-2">
+                  <Link href="/whatsapp" className="flex items-center gap-2.5 w-full">
+                    <MessageCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>וואטסאפ</span>
+                  </Link>
+                </DropdownMenuItem>
+
+                <DropdownMenuItem asChild className="cursor-pointer rounded-lg text-xs font-medium text-stone-800 py-2">
+                  <Link href="/branch-builder" className="flex items-center gap-2.5 w-full">
+                    <GitBranch className="w-4 h-4 text-stone-600 shrink-0" />
+                    <span>בונה ענפים</span>
+                  </Link>
+                </DropdownMenuItem>
+
+                <DropdownMenuSeparator className="my-1 bg-stone-100" />
+                <DropdownMenuLabel className="text-[11px] font-semibold text-stone-400 px-2 py-1">
+                  בקרות וצ&apos;אט
+                </DropdownMenuLabel>
+
+                <DropdownMenuItem
+                  id="voice-auto-speak-toggle"
+                  onSelect={toggleAutoSpeak}
+                  className="cursor-pointer rounded-lg text-xs font-medium text-stone-800 py-2 flex items-center justify-between"
+                >
+                  <span className="flex items-center gap-2.5">
+                    {autoSpeakEnabled ? (
+                      <Volume2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <VolumeX className="w-4 h-4 text-stone-400 shrink-0" />
+                    )}
+                    <span>קול</span>
+                  </span>
+                  <span
+                    className={cn(
+                      "text-[11px] font-semibold",
+                      autoSpeakEnabled ? "text-emerald-700" : "text-stone-400",
+                    )}
+                  >
+                    {autoSpeakEnabled ? "פעיל" : "כבוי"}
+                  </span>
+                </DropdownMenuItem>
+
+                <DropdownMenuItem
+                  id="background-settings-menu-item"
+                  onSelect={() => setIsVideoSettingsOpen(true)}
+                  className="cursor-pointer rounded-lg text-xs font-medium text-stone-800 py-2 flex items-center gap-2.5"
+                >
+                  <Video className="w-4 h-4 text-stone-600 shrink-0" />
+                  <span>רקע</span>
+                </DropdownMenuItem>
+
+                <DropdownMenuItem
+                  id="cloud-connection-menu-item"
+                  onSelect={() => setSheetsDialogOpen(true)}
+                  className="cursor-pointer rounded-lg text-xs font-medium text-stone-800 py-2 flex items-center justify-between"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Cloud
+                      className={cn(
+                        "w-4 h-4 shrink-0",
+                        sheetsStatus?.connected || isFirestoreConnected
+                          ? "text-emerald-600"
+                          : "text-stone-600",
+                      )}
+                    />
+                    <span>חיבור ענן</span>
+                  </span>
+                  <span
+                    className={cn(
+                      "text-[11px] font-semibold",
+                      sheetsStatus?.connected || isFirestoreConnected
+                        ? "text-emerald-700"
+                        : "text-stone-400",
+                    )}
+                  >
+                    {sheetsStatus?.connected
+                      ? "מסונכרן"
+                      : isFirestoreConnected
+                        ? "פעיל"
+                        : "הגדרות"}
+                  </span>
+                </DropdownMenuItem>
+
+                <DropdownMenuSeparator className="my-1 bg-stone-100" />
+
+                <DropdownMenuItem
+                  id="clear-history-button"
+                  onSelect={handleStartNewSession}
+                  className="cursor-pointer rounded-lg text-xs font-semibold text-red-700 focus:text-red-800 focus:bg-red-50 py-2 flex items-center gap-2.5"
+                >
+                  <RotateCcw className="w-4 h-4 text-red-600 shrink-0" />
+                  <span>שיחה חדשה</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
       </header>
