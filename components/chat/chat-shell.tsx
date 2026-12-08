@@ -87,6 +87,27 @@ function generateId(): string {
   return `${Date.now()}-${Math.random().toString(36).substring(2, 9)}`
 }
 
+async function safeReadJsonResponse<T extends Record<string, unknown>>(
+  res: Response,
+): Promise<{ data: T; rawText: string }> {
+  const rawText = await res.text()
+  if (!rawText) {
+    return { data: {} as T, rawText: "" }
+  }
+  try {
+    return { data: JSON.parse(rawText) as T, rawText }
+  } catch {
+    return {
+      data: {
+        message: rawText.trimStart().startsWith("<")
+          ? `שגיאת שרת (${res.status}) בעיבוד הבקשה`
+          : rawText,
+      } as unknown as T,
+      rawText,
+    }
+  }
+}
+
 export function ChatShell() {
   const [messages, setMessages] = useState<Message[]>([])
   const messagesRef = useRef<Message[]>(messages)
@@ -486,9 +507,14 @@ export function ChatShell() {
         body: JSON.stringify({ action: "sync_sheets" }),
       })
 
-      const data = await res.json()
+      const { data } = await safeReadJsonResponse<{
+        error?: string
+        message?: string
+        products?: DictionaryProductRecord[]
+        spreadsheetTitle?: string
+      }>(res)
       if (!res.ok) {
-        throw new Error(data.error || "שגיאה בסנכרון טאב מילון_לוגיסט")
+        throw new Error(data.error || data.message || "שגיאה בסנכרון טאב מילון_לוגיסט")
       }
 
       applySyncedProducts(
@@ -543,9 +569,14 @@ export function ChatShell() {
             spreadsheetUrlOrId,
           }),
         })
-        const data = await res.json()
+        const { data } = await safeReadJsonResponse<{
+          error?: string
+          message?: string
+          products?: DictionaryProductRecord[]
+          spreadsheetTitle?: string
+        }>(res)
         if (!res.ok) {
-          throw new Error(data.error || "שגיאה בקריאת הגיליון")
+          throw new Error(data.error || data.message || "שגיאה בקריאת הגיליון")
         }
         applySyncedProducts(
           (data.products || []) as DictionaryProductRecord[],
@@ -690,21 +721,14 @@ export function ChatShell() {
         })
 
         if (!response.ok) {
-          let errData: {
+          const { data: errData } = await safeReadJsonResponse<{
             error?: string
             requiresPairing?: boolean
             message?: string
             userId?: string
             userName?: string
             phone?: string
-          } = {}
-
-          try {
-            errData = await response.json()
-          } catch {
-            const txt = await response.text()
-            errData = { message: txt }
-          }
+          }>(response)
 
           if (errData.requiresPairing || errData.error === "UNAUTHORIZED_DEVICE") {
             setMessages((prev) => prev.filter((msg) => msg.id !== assistantMessage.id))
