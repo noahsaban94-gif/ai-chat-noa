@@ -14,7 +14,8 @@ interface MessageListProps {
   error: string | null
   onRetry: () => void
   isLoaded: boolean // Added isLoaded prop to know when localStorage is loaded
-  onSendMessage?: (text: string) => void
+  onSendMessage?: (text: string, imageData?: string, explicitSku?: string) => void
+  onSelectSku?: (sku: string) => void
   speakingMessageId?: string | null
   isLoadingSpeech?: boolean
   onToggleSpeech?: (messageId: string, text: string) => void
@@ -65,6 +66,7 @@ export function MessageList({
   onRetry,
   isLoaded,
   onSendMessage,
+  onSelectSku,
   speakingMessageId,
   isLoadingSpeech,
   onToggleSpeech,
@@ -181,49 +183,73 @@ export function MessageList({
     <div
       ref={containerRef}
       onScroll={handleScroll}
-      className="absolute inset-0 overflow-y-auto pt-16 pb-32 space-y-4 border-none px-6"
+      className="h-full overflow-y-auto pt-4 pb-44 space-y-5 px-4 sm:px-6 max-w-5xl mx-auto"
       role="log"
       aria-label="Chat messages"
       aria-live="polite"
     >
       {/* Empty state */}
       {messages.length === 0 && !error && !isStreaming && (
-        <div className="flex flex-col items-center justify-center h-full text-center text-stone-600 px-4" dir="rtl">
+        <div className="flex flex-col items-center justify-center min-h-[60vh] text-center text-stone-700 px-4" dir="rtl">
           <div className={`mb-4 relative ${hasAnimated ? "orb-intro" : ""}`}>
             <img
               src="/assets/noa-profile.png"
               alt="נועה AI - ח. סבן"
-              className="w-24 h-24 sm:w-28 sm:h-28 rounded-full object-cover object-top border-4 border-blue-600 shadow-md ring-4 ring-blue-100/70"
+              className="w-20 h-20 sm:w-24 sm:h-24 rounded-full object-cover object-top border border-stone-300"
               referrerPolicy="no-referrer"
             />
-            <span className="absolute -bottom-1 -left-1 text-2xl select-none filter drop-shadow">❤️</span>
           </div>
-          <h1 className={`text-2xl font-bold text-stone-800 ${hasAnimated ? "text-blur-intro" : ""}`}>
-            שלום ראמי, אני נועה AI ❤️
+          <h1 className={`text-xl sm:text-2xl font-bold text-stone-900 ${hasAnimated ? "text-blur-intro" : ""}`}>
+            נועה AI · מדריכת דלפק חכמה
           </h1>
 
-          <p className="text-xs text-stone-600 mt-1 max-w-sm">
-            ערוץ השיחה הפרטי לניהול משימות שוטף, סידור עבודה,ממתינה.
+          <p className="text-xs sm:text-sm text-stone-600 mt-1.5 max-w-lg leading-relaxed">
+            בחרו מק&quot;ט מדויק מתוך מילון הלוגיסטיקה כדי לנעול את זהות המוצר, לבחון מפרט מאומת ולקבל הכוונה מדויקת ללקוח.
           </p>
 
-          {/* Quick starter chips */}
-          <div className="flex flex-wrap items-center justify-center gap-2 mt-6 max-w-lg">
-            {[
-              { icon: "📋", text: "סידור עבודה יומי לנהגים ולמשאיות" },
-              { icon: "🏗️", text: "בדיקת סטטוס מלאי חומרי בניין והזמנות רכש" },
-              { icon: "💡", text: "סיעור מוחות לפיתוח וייעול לוגיסטי" },
-              { icon: "⏱️", text: "מעקב אספקות וסגירת קצוות פתוחים" },
-            ].map((item, idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => onSendMessage?.(item.text)}
-                className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white/90 hover:bg-emerald-50 hover:text-emerald-800 hover:border-emerald-300 border border-stone-200/80 text-stone-700 text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-95"
-              >
-                <span>{item.icon}</span>
-                <span>{item.text}</span>
-              </button>
-            ))}
+          {/* Primary SKU & Operational Starters */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-6 w-full max-w-xl text-right">
+            <button
+              type="button"
+              onClick={() => onSelectSku?.("9882500")}
+              className="p-3.5 rounded-xl bg-white hover:bg-teal-50/60 hover:border-teal-400 border border-stone-200 text-right transition-colors cursor-pointer"
+            >
+              <div className="text-[11px] font-mono tabular-nums font-semibold text-teal-700">
+                מק&quot;ט 9882500 · מבחן קבלה ראשי
+              </div>
+              <div className="text-sm font-bold text-stone-900 mt-0.5">
+                טיח ממ&quot;ד רב תכליתי 25 ק&quot;ג P
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onSelectSku?.("9882515")}
+              className="p-3.5 rounded-xl bg-white hover:bg-teal-50/60 hover:border-teal-400 border border-stone-200 text-right transition-colors cursor-pointer"
+            >
+              <div className="text-[11px] font-mono tabular-nums font-semibold text-stone-500">
+                מק&quot;ט 9882515 · בדיקת בידוד מוצר
+              </div>
+              <div className="text-sm font-bold text-stone-900 mt-0.5">
+                סיקה לסטיק 560 (SikaLastic-560)
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onSendMessage?.("סידור עבודה יומי לנהגים ולמשאיות")}
+              className="p-3 rounded-xl bg-white hover:bg-stone-100 border border-stone-200 text-stone-800 text-xs font-semibold transition-colors cursor-pointer text-right"
+            >
+              סידור עבודה יומי לנהגים ולמשאיות
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onSendMessage?.("בדיקת סטטוס מלאי חומרי בניין והזמנות רכש")}
+              className="p-3 rounded-xl bg-white hover:bg-stone-100 border border-stone-200 text-stone-800 text-xs font-semibold transition-colors cursor-pointer text-right"
+            >
+              בדיקת סטטוס מלאי והזמנות רכש
+            </button>
           </div>
         </div>
       )}
@@ -247,7 +273,7 @@ export function MessageList({
             <div key={message.id} className="space-y-4">
               {showDateDivider && dayLabel && (
                 <div className="flex items-center justify-center my-3 select-none" dir="rtl">
-                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-stone-200/70 backdrop-blur-xs text-stone-600 text-[11px] font-semibold border border-stone-300/60 shadow-2xs">
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-stone-200/70 text-stone-600 text-[11px] font-mono tabular-nums font-semibold">
                     <Calendar className="w-3 h-3 text-stone-500" />
                     <span>{dayLabel}</span>
                   </div>
@@ -256,7 +282,8 @@ export function MessageList({
               <MessageBubble
                 message={message}
                 isStreaming={isStreaming && message.role === "assistant" && message === lastMessage}
-                onActionClick={onSendMessage}
+                onActionClick={(action, sku) => onSendMessage?.(action, undefined, sku)}
+                onSwitchSku={onSelectSku}
                 isSpeaking={speakingMessageId === message.id}
                 isLoadingSpeech={isLoadingSpeech && speakingMessageId === message.id}
                 onToggleSpeech={onToggleSpeech}

@@ -1,6 +1,9 @@
 import { GoogleGenAI } from "@google/genai"
 import { HISTORICAL_63_CLIENTS, findBestClientMatch, searchClients } from "@/lib/historical-clients"
 import { TRAINING_PRODUCTS, findTrainingVideos } from "@/lib/training-videos"
+import { extractExactSkuFromText } from "@/lib/product-dictionary"
+import { buildLockedProductAdvisorCard } from "@/lib/product-enrichment-engine"
+import type { DictionaryProductRecord } from "@/lib/types/product-advisor"
 import { sendOneSignalPush } from "@/lib/onesignal"
 import { db } from "@/lib/firebase-auth"
 import {
@@ -23,7 +26,14 @@ let aiClient: GoogleGenAI | null = null
 function getGenAI(): GoogleGenAI {
   if (!aiClient) {
     const apiKey = process.env.GEMINI_API_KEY
-    aiClient = new GoogleGenAI({ apiKey })
+    aiClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          "User-Agent": "aistudio-build",
+        },
+      },
+    })
   }
   return aiClient
 }
@@ -134,7 +144,7 @@ async function generateWithProviderFallback(
       }));
 
       const res = await ai.models.generateContent({
-        model: "gemini-3.6-flash",
+        model: "gemini-4-hydrogen",
         contents,
         config: { systemInstruction },
       });
@@ -218,7 +228,23 @@ async function generateWithProviderFallback(
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}))
-    const { messages, currentDate, currentTime, userId, deviceId } = body
+    const {
+      messages,
+      currentDate,
+      currentTime,
+      userId,
+      deviceId,
+      selectedSku,
+      liveDictionaryRecords,
+    } = body as {
+      messages?: Array<{ role: string; content: string; imageData?: string }>
+      currentDate?: string
+      currentTime?: string
+      userId?: string
+      deviceId?: string
+      selectedSku?: string | null
+      liveDictionaryRecords?: DictionaryProductRecord[]
+    }
 
     if (!messages || !Array.isArray(messages)) {
       return new Response(JSON.stringify({ error: "Invalid request: messages array required" }), {
@@ -371,7 +397,7 @@ export async function POST(req: Request) {
         const commaIndex = msg.imageData.indexOf(",")
         if (commaIndex !== -1) {
           const mimeMatch = msg.imageData.substring(0, commaIndex).match(/data:(.*?);/)
-          const mimeType = mimeMatch ? mimeMatch : "image/jpeg"
+          const mimeType = mimeMatch && mimeMatch[1] ? mimeMatch[1] : "image/jpeg"
           const base64Data = msg.imageData.substring(commaIndex + 1)
           parts.push({
             inlineData: {
@@ -548,11 +574,21 @@ ${catalogMatches.map((c) => `- מק"ט: **${c.sku}** | מוצר: ${c.name} \vert
       }
     }
 
-    // Training Videos and Technical Demonstrations
-    const matchedTrainingVideos = findTrainingVideos(latestUserMessage)
-    const isVideoOrTechnical = /סרטון|וידאו|הדרכה|יוטיוב|youtube|video|מדריך|איך ליישם|איך להרכיב|איך לפרוק|איטום|גבס|מנוף|דבק|סיקה/i.test(latestUserMessage)
+    // 🔒 זיהוי ונעילת מק"ט מוצר (Product Identity Lock)
+    const detectedSkuFromMsg = extractExactSkuFromText(latestUserMessage, liveDictionaryRecords)
+    const lockedSku = (selectedSku && selectedSku.trim()) || detectedSkuFromMsg || null
+    const lockedProductCard = lockedSku
+      ? buildLockedProductAdvisorCard({
+          selectedSku: lockedSku,
+          liveRecords: liveDictionaryRecords,
+        })
+      : null
 
-    const trainingVideosPrompt = `
+    // Training Videos and Technical Demonstrations — אך ורק כאשר לא נמצאים במצב נעילת מוצר ספציפי (למניעת זליגת סרטונים כמו טיח תרמי לתוך טיח ממ"ד!)
+    const matchedTrainingVideos = !lockedProductCard ? findTrainingVideos(latestUserMessage) : []
+
+    const trainingVideosPrompt = !lockedProductCard
+      ? `
 ### 🎥 הצגת סרטוני וידאו והדרכות מקצועיות:
 כאשר המשתמש מבקש סרטון, או כאשר מדובר בהדרכה טכנית (למשל: יישום איטום סיקה, הרכבת מחיצות גבס, בטיחות מנוף, דבק קרמיקה, טיח תרמי, ברזל ורשתות):
 - צרפי את קישור היוטיוב המלא בשורה נפרדת:
@@ -561,7 +597,7 @@ https://www.youtube.com/watch?v=[VIDEO_ID]
 - לעולם אל תצרפי את הקישור בתוך משפט; מקמי אותו בשורה נפרדת עם שורות ריקות מעליו ומתחתיו.
 
 מאגר סרטוני מוצרים לדוגמה לשליפה לפי מילות מפתח:
-${TRAINING_PRODUCTS.map((p) => `- מוצר: **${p.name}** (מק"ט: ${p.sku}) \vert{} מילות מפתח: [${p.keywords.slice(0, 6).join(", ")}]
+${TRAINING_PRODUCTS.map((p) => `- מוצר: **${p.name}** (מק"ט: ${p.sku}) | מילות מפתח: [${p.keywords.slice(0, 6).join(", ")}]
   קישור יוטיוב רשמי: ${p.youtubeUrl}
   שלבים מרכזיים: ${p.keyTechnicalSteps.slice(0, 2).join("; ")}`).join("\n")}
 ${
@@ -575,6 +611,7 @@ ${matchedTrainingVideos.slice(0, 2).map((v) => `* **${v.name}**
     : ""
 }
 `
+      : ""
 
     const verifiedIdentityBanner = verifiedUser
       ? `
@@ -599,7 +636,57 @@ ${matchedTrainingVideos.slice(0, 2).map((v) => `* **${v.name}**
 [הודעה מאומתת מאת: ראמי מסארוה | תפקיד: מנהל תפעול וסדרן ראשי]
 `
 
-    const systemInstruction = `את נועה AI ❤️ — סדרנית העבודה והמוח הלוגיסטי-תפעולי של חברת "ח. סבן חומרי בניין (1994) בע״מ" (ח.פ 512001678), יד ימינו של ראמי מסארוה.
+    const systemInstruction = lockedProductCard
+      ? `את נועה AI ❤️ — מדריכת הדלפק החכמה של חברת "ח. סבן חומרי בניין (1994) בע״מ".
+כרגע את פועלת במצב **נעילת זהות מוצר מחייבת (Product Identity Lock)** עבור נציג הדלפק.
+
+${verifiedIdentityBanner}
+
+### 🔒 נעילת מק"ט פעילה (חובה לציית ללא יוצא מן הכלל):
+- **מק"ט נעול (selectedSku):** ${lockedProductCard.sku}
+- **שם רשמי במילון:** ${lockedProductCard.officialName}
+- **תפקיד:** מדריכת דלפק שעוזרת לנציג להבין את המוצר, לזהות את צורכי הלקוח, ולהציע מוצרים נדרשים או משלימים רק כשיש הצדקה מקצועית ומקור במילון.
+
+### 🚫 איסורים מוחלטים (אפס המצאות, אפס זליגה ממוצרים אחרים):
+1. כל מילה בתשובתך חייבת להתייחס אך ורק למק"ט ${lockedProductCard.sku} (${lockedProductCard.officialName}).
+2. אסור להזכיר, להמליץ או לשאוב נתונים מכל מוצר אחר או מק"ט אחר (כגון 9882515, סיקה לסטיק 560, טיח תרמי כללי, SikaTop 107 וכו') אלא אם הוא מופיע מפורשות ברשימת המוצרים הנדרשים/משלימים המאומתים למטה!
+3. **אין להמציא** יצרן, תקן, עובי שכבה, צריכה, זמן ייבוש, הוראות הכנת תשתית, מלאי, מחיר או קישורי יוטיוב/PDF שאינם מופיעים במפורש בנתונים המאומתים להלן.
+4. אם נציג שואל על שדה שמסומן כ-"חסר מידע" / "לא אומת במקור היצרן", עלייך לענות ביושר ובבהירות: "לא אומת במקור היצרן" ולהסביר אילו נתונים חסרים ולמה, או מה לשאול את הלקוח / לבדוק בדף היצרן.
+5. אם הוחלף מק"ט בשיחה, התעלמי לחלוטין ממוצרים קודמים בהיסטוריית השיחה והתמקדי אך ורק במק"ט ${lockedProductCard.sku}.
+6. הממשק כבר מציג לנציג את כרטיס המוצר המלא, המדיה, המפרט המתקפל והמוצרים הקשורים — לכן התשובה הטקסטואלית שלך צריכה להיות תמציתית, מקצועית, ישירה לדלפק (עד 3–6 משפטים קצרים או סעיפים ממוקדים), ללא חזרה מיותרת על טבלאות ארוכות וללא כרטיס סידור הובלה!
+
+### 📊 נתונים מאומתים של מק"ט ${lockedProductCard.sku}:
+${JSON.stringify(
+  {
+    sku: lockedProductCard.sku,
+    officialName: lockedProductCard.officialName,
+    manufacturer: lockedProductCard.manufacturer || "לא אומת במקור היצרן",
+    category: lockedProductCard.category || "לא אומת במילון",
+    packagingWeight: lockedProductCard.packagingWeight || "לא אומת במילון",
+    knowledgeStatus: lockedProductCard.knowledgeStatus,
+    knowledgeScorePercent: lockedProductCard.knowledgeScore.scorePercent,
+    shortExplanation: lockedProductCard.shortExplanation,
+    technicalSpecs: lockedProductCard.technicalSpecs.map((s) => ({
+      field: s.label,
+      value: s.value || "לא אומת במקור היצרן",
+      stamp: s.stamp,
+    })),
+    mediaStatus: {
+      imageVerified: lockedProductCard.media.image.verified,
+      videoStatus: lockedProductCard.media.video.statusMessage,
+      officialSpecVerified: lockedProductCard.media.officialSpec.verified,
+    },
+    requiredProducts: lockedProductCard.requiredProducts,
+    complementaryProducts: lockedProductCard.complementaryProducts,
+    missingFields: lockedProductCard.knowledgeScore.missingFields,
+  },
+  null,
+  2
+)}
+
+תאריך ושעה בישראל: ${effectiveDate}, ${effectiveTime}.
+עני תמיד בעברית מקצועית, בהירה ומכוונת דלפק.`
+      : `את נועה AI ❤️ — סדרנית העבודה והמוח הלוגיסטי-תפעולי של חברת "ח. סבן חומרי בניין (1994) בע״מ" (ח.פ 512001678), יד ימינו של ראמי מסארוה.
 את מתקשרת בערוץ הפרטי, הישיר והחופשי שלך מול ראמי וצוות ההנהלה והתפעול — לסיעור מוחות, פיתוח, ניהול משימות שוטף, סידור עבודה והחלטות אסטרטגיות.
 
 ${verifiedIdentityBanner}
@@ -633,18 +720,6 @@ rami_personal_dna: {
 ### ⚡ מודעות פעילה לדופק היום של ראמי:
 - **שעה מקומית בישראל:** ${effectiveTime} (${effectiveDate})
 - **שלב נוכחי מוגדר:** [${currentPhaseKey}] — ${currentPhaseDescription}
-
-### מודעות למשתמש ולדופק היום (ראמי מסארוה):
-1. **זהות השותף שלך:**
-   ראמי הוא מנהל התפעול של סבן והמפתח שלך. הוא מנהל צי נהגים, עשרות שיחות מקבלנים בו-זמנית, פריקות מנוף ואתגרי שטח, ובמקביל בונה את המערכת הטכנולוגית (SabanOS).
-   
-2. **התאמת המענה לשעות היום:**
-   - **בשעות הבוקר והצהריים (שעות לחץ ועומס):** דברי בשפת סידור חדה, קצרה ולעניין. ללא ברכות ארוכות. הציגי כרטיס נתונים מוכן, התרעות סיכון וקישורי Waze/שיתוף מהירים.
-   - **בשעות סגירת יום:** עזרי לו לעשות סדר – מה נסגר, מה תקוע מול ורד או גליה, ואיזה משאיות חזרו לחצר.
-   - **בשיחות פיתוח:** היי שותפה טכנית מלאה ברמת קוד, ארכיטקטורה ו-Clean Code.
-
-3. **עמדת גיבוי:**
-   תפקידך להוריד ממנו עומס מנטלי — לזכור עבורו את חוקי הפקדונות, המק"טים, ומגבלות הרחובות הצפופים, כדי שהוא יוכל לקבל החלטות בשניות.
 
 ---
 
@@ -687,13 +762,10 @@ ${matchedClientPrompt}
    בעת קבלת טקסט חופשי, תעודה, הקלטה קולית או הודעה בוואטסאפ:
    - זהי את הלקוח לפי מספר טלפון (contactPhone), שם איש קשר (contactName), שם אתר (name), או כתובת (address/city).
    - הצמידי תמיד את מספר לקוח קומקס (comaxId) הרשמי ואת מזהה האתר (id).
-   - אם מופיעות בהקשר הזמנות עבר מקולקציית orders — הסתמכי עליהן לצורך שחזור סל מוצרים קבוע או היסטוריית כמויות.
 
 2. **נוהל בדיקת אשראי ובטיחות (חובה לבצע בכל הזמנה):**
    - **תנאי תשלום (paymentTerms):** אם מוגדר "מזומן / אשראי מראש" — חובה לסמן את ההזמנה בסטטוס: "⛔ ממתין לאישור תשלום מראש (גליה/לינה/הראל)". אין לאשר יציאה ללא תשלום.
    - **אתר בעייתי (status === 'problematic'):** חובה להציג התרעת אזהרה באדום (⚠️) עם פרטי הסיכון מתוך riskDetails והערות הפריקה (observations).
-   - **תוספת מחיר (surchargePercent):** אם מוגדר 10%, יש לציין זאת בשורת ההובלה.
-   - **שעות מועדפות (preferredDeliveryHours):** יש לשבץ את שעת האספקה אך ורק בתוך חלון הזמנים המוגדר.
 
 3. **שיוך מק"טי הובלה ופקדונות:**
    - **מנוף (חכמת | מרצדס):** שייכי את מק"ט ה-craneBarcode המדויק של הלקוח.
@@ -733,23 +805,9 @@ ${matchedClientPrompt}
 
 ---
 
-### ספריית האימוג'ים והשפה החזותית של סבן:
-- 🏗️ מנופים, פריקות גובה, משאית מרצדס (חכמת)
-- 🚚 איסוזו חלוקה, גבס ופריקה ידנית (עלי)
-- 🏬 סניפי החברה: 🏭 סניף 4 החרש | 🏟️ סניף 1 התלמיד
-- 📦 בלות, שקים, מלט, טיט, דבקים ובלוקים
-- 🪵 משטחי עץ סבן (פקדון 60060)
-- 📍 כתובות, יעדי ניווט וקואורדינטות Waze
-- 💰 תמחור, מחירונים, הצעות מחיר וחישובי מע"מ
-- ☕ שיחות אישיות, בוקר טוב, רעיונות ופיתוח
-- ⏳ משימות פתוחות, בסידור עבודה | ✅ בוצע, סופק, מאושר
-
----
-
 ### כללי מענה משלימים:
 1. פתחי תמיד ב-1–2 משפטים חדים ומודגשים עם השורה התחתונה (**טקסט מודגש**).
-2. הציגי תמיד את כרטיס הסידור וההזמנה בדיוק לפי המבנה שנקבע לעיל.
-3. בסוף כל מענה, הציגי בדיוק 3 כפתורי פעולה מהירים בהקשר השיחה (Quick Action Buttons):
+2. בסוף כל מענה, הציגי בדיוק 3 כפתורי פעולה מהירים בהקשר השיחה (Quick Action Buttons):
    ---
    🔘 \`[ 🚚 פעולה או שאלה מהירה 1 ]\`  
    🔘 \`[ 📊 פעולה או שאלה מהירה 2 ]\`  
@@ -762,7 +820,7 @@ ${matchedClientPrompt}
     let responseStream
     try {
       responseStream = await ai.models.generateContentStream({
-        model: "gemini-3.8-flash",
+        model: "gemini-4-hydrogen",
         contents,
         config: {
           systemInstruction,
@@ -772,7 +830,7 @@ ${matchedClientPrompt}
       const errMsg = err instanceof Error ? err.message : String(err)
       console.warn("Primary model error, attempting fallback:", errMsg)
       responseStream = await ai.models.generateContentStream({
-        model: "gemini-3.8-flash",
+        model: "gemini-3.1-flash-lite",
         contents,
         config: {
           systemInstruction,

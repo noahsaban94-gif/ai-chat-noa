@@ -252,6 +252,46 @@ export function listenToConversation(
 }
 
 export const ACTIVE_SESSION_ID = "user_0508860896_active"
+export const ENRICHMENT_AUDIT_SESSION_ID = "product_enrichment_audit_log"
+
+/**
+ * שמירת לוג העשרה, סטטוס אמינות ומידע חסר ב-Firebase Firestore (אינו מחליף את מקור המק"טים ב-Google Sheets)
+ */
+export async function saveEnrichmentAuditLog(entry: {
+  sku: string
+  officialName: string
+  action: "lookup" | "enrichment_saved" | "mismatch_blocked" | "sheets_synced"
+  knowledgeScore: number
+  knowledgeStatus: string
+  dictionaryOrigin: string
+  missingFieldLabels: string[]
+  userId?: string
+}): Promise<void> {
+  if (!db) return
+
+  try {
+    await saveMessage(
+      ENRICHMENT_AUDIT_SESSION_ID,
+      "model",
+      `[${entry.action}] מק"ט ${entry.sku} (${entry.officialName}) · סטטוס: ${entry.knowledgeStatus} · ציון ידע: ${entry.knowledgeScore}%`,
+      detectDevice(),
+      false,
+      {
+        enrichmentAudit: {
+          ...entry,
+          timestamp: new Date().toISOString(),
+        },
+      },
+      {
+        userId: entry.userId || "advisor_system",
+        userName: "מנוע העשרה נועה AI",
+        userRole: "מדריכת דלפק חכמה",
+      }
+    )
+  } catch (err) {
+    console.warn("Could not save enrichment audit log to Firestore:", err)
+  }
+}
 
 /**
  * המרת מסמך הודעה מ-Firestore לאובייקט Message של ממשק המשתמש
@@ -263,6 +303,8 @@ export function messageDocumentToUIMessage(doc: MessageDocument): {
   createdAt: Date
   device?: DeviceType
   isNormalizedOrder?: boolean
+  selectedSku?: string
+  orderData?: Record<string, unknown>
 } {
   let createdDate = new Date()
   if (doc.timestamp) {
@@ -273,6 +315,11 @@ export function messageDocumentToUIMessage(doc: MessageDocument): {
     }
   }
 
+  const selectedSku =
+    doc.orderData && typeof doc.orderData.selectedSku === "string"
+      ? doc.orderData.selectedSku
+      : undefined
+
   return {
     id: doc.id || `msg_${Math.random().toString(36).substring(2, 9)}`,
     role: doc.role === "model" ? "assistant" : "user",
@@ -280,6 +327,9 @@ export function messageDocumentToUIMessage(doc: MessageDocument): {
     createdAt: createdDate,
     device: doc.device,
     isNormalizedOrder: doc.isNormalizedOrder,
+    selectedSku,
+    orderData: doc.orderData,
   }
 }
+
 

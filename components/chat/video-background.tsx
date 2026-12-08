@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from "react"
 import { Sparkles, Video, Eye, EyeOff, Sliders, Upload, RefreshCw, Layers } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { toast } from "sonner"
 import {
   Popover,
   PopoverContent,
@@ -115,7 +116,7 @@ export function VideoBackground({ isStreaming, className = "" }: VideoBackground
     if (!file) return
 
     if (!file.type.startsWith("video/")) {
-      alert("נא להעלות קובץ וידאו תקין (MP4, WebM וכו')")
+      toast.error("נא להעלות קובץ וידאו תקין (MP4, WebM וכו')")
       return
     }
 
@@ -194,41 +195,30 @@ export function VideoBackground({ isStreaming, className = "" }: VideoBackground
       {/* AI Thinking Floating Indicator Banner */}
       <div
         id="ai-thinking-indicator"
-        className={`absolute top-4 right-16 z-20 pointer-events-none transition-all duration-500 transform ${
-          isStreaming ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-2 pointer-events-none"
+        className={`fixed bottom-40 left-1/2 -translate-x-1/2 z-30 pointer-events-none transition-all duration-300 ${
+          isStreaming ? "opacity-100 translate-y-0" : "opacity-0 translate-y-2 pointer-events-none"
         }`}
       >
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/85 backdrop-blur-md border border-purple-200/70 shadow-sm text-xs font-medium text-purple-900 animate-pulse">
-          <span className="relative flex h-2 w-2">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-purple-400 opacity-75"></span>
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-purple-600"></span>
-          </span>
-          <Sparkles className="w-3.5 h-3.5 text-purple-600 animate-spin" style={{ animationDuration: "4s" }} />
+        <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white/95 backdrop-blur-md border border-stone-200 shadow-sm text-xs font-medium text-stone-800">
+          <Sparkles className="w-3.5 h-3.5 text-teal-700 animate-spin" style={{ animationDuration: "4s" }} />
           <span>מעבד ומנסח מענה...</span>
         </div>
       </div>
 
       {/* Video Background Settings Trigger Button */}
-      <div className="absolute top-4 right-4 z-20">
+      <div className="fixed bottom-5 left-4 z-20 hidden md:block">
         <Popover>
           <PopoverTrigger asChild>
             <Button
               id="video-background-settings-button"
               variant="ghost"
               size="icon"
-              style={{
-                marginRight: "11px",
-                marginBottom: "7px",
-                paddingBottom: "2px",
-                marginLeft: "8px",
-                marginTop: "-12px",
-              }}
-              className={`h-10 w-10 rounded-full transition-all duration-300 shadow-sm ${
+              className={`h-9 w-9 rounded-lg border border-stone-200 transition-colors shadow-xs cursor-pointer ${
                 config.enabled
                   ? isStreaming
-                    ? "bg-purple-100 text-purple-700 ring-2 ring-purple-300/80"
-                    : "bg-zinc-100 hover:bg-zinc-200 text-stone-700"
-                  : "bg-zinc-100/70 hover:bg-zinc-200 text-stone-400"
+                    ? "bg-teal-50 text-teal-700 border-teal-300"
+                    : "bg-white hover:bg-stone-100 text-stone-700"
+                  : "bg-white/80 hover:bg-stone-100 text-stone-400"
               }`}
               title="הגדרות רקע וידאו (חשיבת AI)"
               aria-label="Video Background Settings"

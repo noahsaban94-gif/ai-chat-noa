@@ -1,11 +1,11 @@
 import type React from "react"
 import type { Metadata, Viewport } from "next"
-import { Geist, Geist_Mono } from "next/font/google"
+import { Heebo, JetBrains_Mono } from "next/font/google"
 import { Toaster } from "sonner"
 import "./globals.css"
 
-const _geist = Geist({ subsets: ["latin"] })
-const _geistMono = Geist_Mono({ subsets: ["latin"] })
+const heebo = Heebo({ subsets: ["hebrew", "latin"], variable: "--font-heebo" })
+const jetbrainsMono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrains-mono" })
 
 export const metadata: Metadata = {
   title: "נועה AI ❤️ | ח. סבן חומרי בניין",
@@ -127,7 +127,7 @@ export default function RootLayout({
           }}
         />
       </head>
-      <body className="font-sans antialiased">
+      <body className={`${heebo.className} ${jetbrainsMono.variable} antialiased`}>
         {children}
         <Toaster position="top-center" richColors />
       </body>

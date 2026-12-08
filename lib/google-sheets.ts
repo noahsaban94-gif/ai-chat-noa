@@ -196,3 +196,98 @@ export async function createSpreadsheet(
     spreadsheetUrl: data.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${data.spreadsheetId}`,
   }
 }
+
+export function extractSpreadsheetId(idOrUrl: string): string | null {
+  const trimmed = idOrUrl.trim()
+  if (!trimmed) return null
+
+  const urlMatch = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/)
+  if (urlMatch && urlMatch[1]) {
+    return urlMatch[1]
+  }
+
+  if (/^[a-zA-Z0-9-_]{20,}$/.test(trimmed)) {
+    return trimmed
+  }
+
+  return null
+}
+
+export function parseCsvToRows(csvText: string): string[][] {
+  const rows: string[][] = []
+  let currentRow: string[] = []
+  let currentField = ""
+  let inQuotes = false
+
+  for (let i = 0; i < csvText.length; i++) {
+    const ch = csvText[i]
+    const next = csvText[i + 1]
+
+    if (inQuotes) {
+      if (ch === '"' && next === '"') {
+        currentField += '"'
+        i++
+      } else if (ch === '"') {
+        inQuotes = false
+      } else {
+        currentField += ch
+      }
+      continue
+    }
+
+    if (ch === '"') {
+      inQuotes = true
+    } else if (ch === ",") {
+      currentRow.push(currentField)
+      currentField = ""
+    } else if (ch === "\r" && next === "\n") {
+      currentRow.push(currentField)
+      rows.push(currentRow)
+      currentRow = []
+      currentField = ""
+      i++
+    } else if (ch === "\n") {
+      currentRow.push(currentField)
+      rows.push(currentRow)
+      currentRow = []
+      currentField = ""
+    } else {
+      currentField += ch
+    }
+  }
+
+  if (currentField.length > 0 || currentRow.length > 0) {
+    currentRow.push(currentField)
+    rows.push(currentRow)
+  }
+
+  return rows
+}
+
+/**
+ * קריאת טאב מגיליון Google Sheets משותף ("כל מי שיש לו את הקישור יכול לצפות") ללא צורך ב-Firebase Auth Popup
+ */
+export async function readPublicSheetTabValues(
+  spreadsheetIdOrUrl: string,
+  tabName: string
+): Promise<{ spreadsheetId: string; values: string[][] }> {
+  const spreadsheetId = extractSpreadsheetId(spreadsheetIdOrUrl)
+  if (!spreadsheetId) {
+    throw new Error("מזהה או קישור Google Sheets אינו תקין. נא להזין קישור מלא מהדפדפן.")
+  }
+
+  const url = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tabName)}`
+  const response = await fetch(url, { redirect: "follow" })
+  const contentType = response.headers.get("content-type") || ""
+  const text = await response.text()
+
+  if (!response.ok || contentType.includes("text/html") || text.trimStart().startsWith("<!DOCTYPE html") || text.trimStart().startsWith("<html")) {
+    throw new Error(
+      `לא ניתן לגשת לטאב "${tabName}" בגיליון זה ללא התחברות. יש לוודא שהגיליון משותף לצפייה ("כל מי שקיבל את הקישור") או לאשר את הדומיין ב-Firebase Auth.`
+    )
+  }
+
+  const values = parseCsvToRows(text)
+  return { spreadsheetId, values }
+}
+

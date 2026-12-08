@@ -48,6 +48,23 @@ export const initAuth = (
   })
 }
 
+export class FirebaseUnauthorizedDomainError extends Error {
+  code = "auth/unauthorized-domain" as const
+  hostname: string
+  projectId: string
+  consoleUrl: string
+
+  constructor(hostname: string, projectId: string) {
+    super(
+      `הדומיין הנוכחי (${hostname}) אינו מאושר עדיין בהגדרות Firebase Authentication של פרויקט ${projectId}.`
+    )
+    this.name = "FirebaseUnauthorizedDomainError"
+    this.hostname = hostname
+    this.projectId = projectId
+    this.consoleUrl = `https://console.firebase.google.com/project/${projectId}/authentication/settings`
+  }
+}
+
 export const googleSignIn = async (): Promise<{ user: User; accessToken: string } | null> => {
   try {
     isSigningIn = true
@@ -59,7 +76,22 @@ export const googleSignIn = async (): Promise<{ user: User; accessToken: string 
 
     cachedAccessToken = credential.accessToken
     return { user: result.user, accessToken: cachedAccessToken }
-  } catch (error) {
+  } catch (error: unknown) {
+    const code =
+      typeof error === "object" && error !== null && "code" in error
+        ? String((error as { code?: unknown }).code)
+        : ""
+    const message = error instanceof Error ? error.message : String(error)
+
+    if (
+      code === "auth/unauthorized-domain" ||
+      message.includes("auth/unauthorized-domain")
+    ) {
+      const hostname =
+        typeof window !== "undefined" ? window.location.hostname : "unknown-domain"
+      throw new FirebaseUnauthorizedDomainError(hostname, firebaseConfig.projectId)
+    }
+
     console.error("Google sign in error:", error)
     throw error
   } finally {
