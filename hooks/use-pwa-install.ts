@@ -25,7 +25,6 @@ export function usePWAInstall() {
     setIsIOS(isIOSDevice)
 
     const handleBeforeInstallPrompt = (e: Event) => {
-      if (window.self !== window.top) return
       e.preventDefault()
       setDeferredPrompt(e as BeforeInstallPromptEvent)
     }

@@ -5,16 +5,8 @@ let aiClient: GoogleGenAI | null = null
 
 function getGenAI(): GoogleGenAI {
   if (!aiClient) {
-    const rawKeys = process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY || ""
-    const apiKey = rawKeys.split(",")[0]?.trim() || process.env.GEMINI_API_KEY
-    aiClient = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          "User-Agent": "aistudio-build",
-        },
-      },
-    })
+    const apiKey = process.env.GEMINI_API_KEY
+    aiClient = new GoogleGenAI({ apiKey })
   }
   return aiClient
 }
@@ -90,8 +82,7 @@ function cleanTextForSpeech(text: string): string {
 
 export async function POST(req: NextRequest) {
   try {
-    const apiKey = process.env.GEMINI_API_KEYS?.split(",")[0]?.trim() || process.env.GEMINI_API_KEY
-    if (!apiKey) {
+    if (!process.env.GEMINI_API_KEY) {
       return NextResponse.json({ error: "Missing GEMINI_API_KEY" }, { status: 500 })
     }
 
@@ -105,21 +96,11 @@ export async function POST(req: NextRequest) {
 
     const ai = getGenAI()
 
+    const promptText = `דברי בקול עברי נשי מלא, חם, טבעי ונעים: ${cleanedText}`
+
     const response = await ai.models.generateContent({
-      model: "gemini-3.8-flash-lite-tts",
-      contents: [
-        {
-          role: "user",
-          parts: [
-            {
-              text: cleanedText,
-              speechMetadata: {
-                style: "Warm, natural, clear Hebrew female voice",
-              },
-            },
-          ],
-        },
-      ],
+      model: "gemini-3.1-flash-tts-preview",
+      contents: [{ parts: [{ text: promptText }] }],
       config: {
         responseModalities: ["AUDIO"],
         speechConfig: {
@@ -141,12 +122,8 @@ export async function POST(req: NextRequest) {
       )
     }
 
-    const rawBytes = Buffer.from(base64Audio, "base64")
-    const isAlreadyWav =
-      rawBytes.length >= 12 &&
-      rawBytes.subarray(0, 4).toString("ascii") === "RIFF" &&
-      rawBytes.subarray(8, 12).toString("ascii") === "WAVE"
-    const wavBuffer = isAlreadyWav ? rawBytes : pcmToWav(rawBytes, 24000, 1, 16)
+    const pcmBuffer = Buffer.from(base64Audio, "base64")
+    const wavBuffer = pcmToWav(pcmBuffer, 24000, 1, 16)
     const uint8Array = new Uint8Array(wavBuffer)
 
     return new NextResponse(uint8Array, {

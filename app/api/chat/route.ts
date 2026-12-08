@@ -1,31 +1,8 @@
-import {
-  streamGeminiWithRotation,
-  generateGeminiWithRotation,
-  hasConfiguredGeminiKeys,
-} from "@/lib/gemini-client.server"
-import {
-  lookupFastQaAnswer,
-  persistQaAnswer,
-  isCacheEligibleQuestion,
-} from "@/lib/noa-qa-cache"
+import { GoogleGenAI } from "@google/genai"
 import { HISTORICAL_63_CLIENTS, findBestClientMatch, searchClients } from "@/lib/historical-clients"
 import { TRAINING_PRODUCTS, findTrainingVideos } from "@/lib/training-videos"
-import { PRODUCT_MEDIA_CATALOG } from "@/lib/product-media"
-import { buildProductMediaPrompt, buildTargetedProductMediaSnippet } from "@/lib/product-media-server"
-import { searchSheetLogistics } from "@/lib/sheet-logistics-dictionary"
 import { sendOneSignalPush } from "@/lib/onesignal"
-import { classifyChatIntent } from "@/lib/intent-classifier"
-import {
-  retrieveVerifiedCounterKnowledge,
-  formatCounterKnowledgeForPrompt,
-} from "@/lib/product-knowledge.server"
 import { db } from "@/lib/firebase-auth"
-import {
-  detectAndExtractLearningTrigger,
-  saveLearnedFact,
-  getActiveLearnedKnowledge,
-  ensureLearnedKnowledgeBootstrapped,
-} from "@/lib/learned-memory"
 import {
   doc,
   getDoc,
@@ -41,787 +18,98 @@ import {
 } from "firebase/firestore"
 import type { AuthorizedUser } from "@/lib/types/device-auth"
 
-interface VerifiedChatUser {
-  userId: string
-  name: string
-  role: string
-  phone: string
-  boundDeviceModel?: string | null
-  boundDeviceId?: string | null
+let aiClient: GoogleGenAI | null = null
+
+function getGenAI(): GoogleGenAI {
+  if (!aiClient) {
+    const apiKey = process.env.GEMINI_API_KEY
+    aiClient = new GoogleGenAI({ apiKey })
+  }
+  return aiClient
 }
 
-const VERIFIED_DEVICE_CACHE_TTL_MS = 60 * 1000
-const verifiedDeviceCache = new Map<string, { user: VerifiedChatUser; cachedAt: number }>()
-
-const STATIC_LOGISTICS_CATALOG = [
-  // --- אגרגטים ותפזורת בלות ---
-  {
-    sku: "11501",
-    officialName: "חול שק גדול (בלה חול ~750 ק״ג)",
-    category: "אגרגטים וחומרי מחצבה",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: true,
-    requiresPalletDeposit: false,
-    aliases: ["בלה חול", "בלות חול", "חול בלה", "שק חול גדול", "רמל בלה", "חול ים"]
-  },
-  {
-    sku: "11511",
-    officialName: "סומסום שק גדול (בלה סומסום נקי ~730 ק״ג)",
-    category: "אגרגטים וחומרי מחצבה",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: true,
-    requiresPalletDeposit: false,
-    aliases: ["בלה סומסום", "סומסום בלה", "סמסם", "מצע לריצוף", "חצץ דק לריצוף"]
-  },
-  {
-    sku: "11551",
-    officialName: "טיט מוכן שק גדול (בלה טיט לבנייה וטיח ~700 ק״ג)",
-    category: "אגרגטים וחומרי מחצבה",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: true,
-    requiresPalletDeposit: false,
-    aliases: ["בלה טיט", "טיט בלה", "טיט מוכן לבנייה", "טיין בלה"]
-  },
-  {
-    sku: "11506",
-    officialName: "חצץ שק גדול (בלה חצץ מדורג שטוף ונקי ~700 ק״ג)",
-    category: "אגרגטים וחומרי מחצבה",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: true,
-    requiresPalletDeposit: false,
-    aliases: ["בלה חצץ", "חצץ בלה", "חצץ מדורג", "חצץ ליציקות"]
-  },
-  {
-    sku: "11540",
-    officialName: "מצע שק גדול (בלה מצע מהודק מדורג סוג א׳ לתשתיות ~700 ק״ג)",
-    category: "אגרגטים וחומרי מחצבה",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: true,
-    requiresPalletDeposit: false,
-    aliases: ["בלה מצע", "מצע סוג א", "מצע מהודק", "מצע מעצ"]
-  },
-  {
-    sku: "11570",
-    officialName: "חמרה שק גדול (בלה אדמת חמרה אדומה נקייה לגינון ופיתוח ~700 ק״ג)",
-    category: "אגרגטים וחומרי מחצבה",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: true,
-    requiresPalletDeposit: false,
-    aliases: ["בלה חמרה", "אדמת חמרה", "חמרה אדומה", "אדמה לגינה"]
-  },
-  {
-    sku: "11521",
-    officialName: "שליכט שק גדול (בלה חול שליכט מחצבה שטוף לשכבת גמר ~700 ק״ג)",
-    category: "אגרגטים וחומרי מחצבה",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: true,
-    requiresPalletDeposit: false,
-    aliases: ["בלה שליכט", "שליכט בלה", "חול שליכט", "חול טיח גמר"]
-  },
-
-  // --- שקים בודדים (25 ק"ג) ואגרגטים ---
-  {
-    sku: "10002",
-    officialName: "מלט אפור 25 ק״ג נשר (CEM II 42.5 N/B-LL)",
-    category: "חומרי מליטה וצמנט",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: true,
-    aliases: ["מלט אפור", "מלט נשר", "שק מלט", "מלט 25 קג", "אסמנת", "צמנט אפור"]
-  },
-  {
-    sku: "10001",
-    officialName: "מלט לבן 25 ק״ג נשר (CEM II 42.5 N או CEM I 52.5 R)",
-    category: "חומרי מליטה וצמנט",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: true,
-    aliases: ["מלט לבן", "צמנט לבן", "נשר לבן", "מלט לבן 25"]
-  },
-  {
-    sku: "10011",
-    officialName: "בטון מוכן 25 ק״ג תרמוקיר (בטון 30 MO 011)",
-    category: "חומרי מליטה וצמנט",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: true,
-    aliases: ["בטון מוכן", "בטון יבש", "בטון 30", "תרמוקיר בטון", "MO 011"]
-  },
-  {
-    sku: "11500",
-    officialName: "חול שק 25 ק״ג (חול ים שטוף ומסונן לבנייה)",
-    category: "אגרגטים וחומרי מחצבה",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: true,
-    aliases: ["שק חול", "חול 25 קג", "חול שטוף", "שק רמל"]
-  },
-  {
-    sku: "11510",
-    officialName: "סומסום שק 25 ק״ג (מצע חצץ דק נקי ומדורג לריצוף)",
-    category: "אגרגטים וחומרי מחצבה",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: true,
-    aliases: ["שק סומסום", "סומסום 25 קג", "סומסום שק", "חצץ דק"]
-  },
-  {
-    sku: "11550",
-    officialName: "טיט מוכן שק 25 ק״ג (תערובת טיט יבשה לבנייה וטיח)",
-    category: "אגרגטים וחומרי מחצבה",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: true,
-    aliases: ["שק טיט", "טיט 25 קג", "טיט מוכן", "טיט לבנייה"]
-  },
-  {
-    sku: "11505",
-    officialName: "חצץ שק 25 ק״ג (חצץ מדורג שטוף ונקי לבטון ותשתיות)",
-    category: "אגרגטים וחומרי מחצבה",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: true,
-    aliases: ["שק חצץ", "חצץ 25 קג", "חצץ בטון"]
-  },
-
-  // --- דבקים, טיט ואיטום צמנטי ---
-  {
-    sku: "19255",
-    officialName: "סיקה סרם 255 סטארפלקס (SikaCeram-255)",
-    category: "דבקים ואיטום",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: true,
-    aliases: ["סיקה סרם 255", "סיקה 255", "סטארפלקס", "דבק קרמיקה סיקה"]
-  },
-  {
-    sku: "10701",
-    officialName: "סיקה טופ 107 (SikaTop Seal-107)",
-    category: "חומרי איטום צמנטיים",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: true,
-    aliases: ["סיקה 107", "סיקה טופ 107", "ערכת סיקה 107", "איטום חדרים רטובים"]
-  },
-  {
-    sku: "10702",
-    officialName: "סיקה לטקס SBR (SikaLatex SBR)",
-    category: "מוספים ודבקים לטיח",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["סיקה לטקס", "לטקס SBR", "ביג בונד", "דבק מוסף לרולקות", "לטקס 5 ליטר"]
-  },
-  {
-    sku: "15181",
-    officialName: "טיט לריצוף 181 כרמית מיסטר פיקס 25 ק״ג (ריצופית)",
-    category: "דבקים וטיט לריצוף",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: true,
-    aliases: ["טיט לריצוף 181", "מיסטר פיקס 181", "ריצופית", "טיט 181", "כרמית 181"]
-  },
-  {
-    sku: "14603",
-    officialName: "דבק פלסטומר AD 603 אפור 25 ק״ג מותג :תרמוקיר",
-    category: "דבקים ומליטה",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: true,
-    aliases: ["תרמוקיר 603", "AD 603", "פלסטומר 603", "דבק קרמיקה תרמוקיר"]
-  },
-  {
-    sku: "14075",
-    officialName: "טיח גבס MP75 שק 25 ק״ג קנאוף (Knauf MP75)",
-    category: "טיח וגמר פנים",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: true,
-    aliases: ["טיח גבס", "MP75", "קנאוף MP75", "טיח מכונה", "טיח פנים"]
-  },
-  {
-    sku: "14104",
-    officialName: "טיח חוץ מיישר סופר PL 102s תרמוקיר 25 ק״ג (טיח בריכות וסביבה ימית)",
-    category: "טייחים ואיטום",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: true,
-    aliases: ["תרמוקיר PL 102s", "PL 102s", "טיח בריכות", "טיח מיישר חוץ"]
-  },
-  {
-    sku: "15770",
-    officialName: "טיח ממ״ד 770 כרמית מיסטר פיקס 25 ק״ג (טיח צמנטי רב-תכליתי למרחבים מוגנים)",
-    category: "טייחים ומרחבים מוגנים",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: true,
-    aliases: ["טיח ממד", "מיסטר פיקס 770", "טיח 770", "טיח למקלטים"]
-  },
-  {
-    sku: "14400",
-    officialName: "טיח תרמי 400 תרמוקיר 23 ק״ג (75 ליטר) Termokir TH 400",
-    category: "טיח ובידוד תרמי",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: true,
-    aliases: ["טיח תרמי 400", "תרמוקיר TH 400", "טיח תרמי", "TH 400"]
-  },
-
-  // --- איטום גגות, שפכטלים ודבקים מיוחדים ---
-  {
-    sku: "20110",
-    officialName: "טמבור סופרפלקס לבן (טמבור פח 18 ליטר)",
-    category: "איטום גגות וציפויים",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: true,
-    aliases: ["סופרפלקס לבן", "סופרפלקס טמבור", "איטום גגות לבן", "פח סופרפלקס"]
-  },
-  {
-    sku: "15090",
-    officialName: "רוקבונד שפכטל אמריקאי מוכן 28 ק״ג (Rockbond)",
-    category: "שפכטלים וגמר פנים",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: true,
-    aliases: ["רוקבונד", "שפכטל אמריקאי מוכן", "שפכטל דלי", "שפכטל רוקבונד 28"]
-  },
-  {
-    sku: "15453",
-    officialName: "סופר 7 שקוף 290 מ״ל Bostik Super 7",
-    category: "דבקים ואיטום",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["סופר 7", "סופר 7 שקוף", "סופר שבע", "Super 7", "בוסטיק שקוף", "דבק MS"]
-  },
-  {
-    sku: "15680",
-    officialName: "סיקפלקס FC11 תרמיל 300 מ״ל SIKA (Sikaflex-11 FC Purform)",
-    category: "איטום והדבקה גמישה",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["סיקפלקס", "סיקפלקס 11", "FC11", "מסטיק פוליאוריטן סיקה"]
-  },
-  {
-    sku: "30501",
-    officialName: "קצף פוליאוריטן סיקה בום (Sika Boom-157)",
-    category: "קצף ואיטום מרווחים",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["סיקה בום", "קצף פוליאוריטן", "פוליאוריטן מוקצף", "ספריי קצף"]
-  },
-
-  // --- לוחות גבס ---
-  {
-    sku: "111260",
-    officialName: "לוח גבס לבן 260 ע׳ 12.50 מ״מ אורבונד / טמבור",
-    category: "לוחות גבס ומחיצות",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["גבס לבן 2.60", "לוח גבס לבן 260", "לוח גבס רגיל", "גבס 260"]
-  },
-  {
-    sku: "112260",
-    officialName: "לוח גבס ירוק 260 עמידות מוגברת בלחות (עובי 12.5 מ״מ)",
-    category: "לוחות גבס ומחיצות",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["גבס ירוק 2.60", "לוח גבס ירוק 260", "גבס עמיד לחות", "ירוק 2.60", "גבס למקלחות", "112260"],
-    youtubeUrl: "https://www.youtube.com/watch?v=6B0Ih74mpkk"
-  },
-  {
-    sku: "111200",
-    officialName: "לוח גבס לבן 200 ע׳ 12.50 מ״מ אורבונד / טמבור",
-    category: "לוחות גבס ומחיצות",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["גבס לבן 2 מטר", "לוח גבס 2.00", "גבס לבן 200"]
-  },
-  {
-    sku: "112200",
-    officialName: "לוח גבס ירוק 200 ע׳ 12.50 מ״מ אורבונד / טמבור",
-    category: "לוחות גבס ומחיצות",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["גבס ירוק 2 מטר", "לוח גבס ירוק 200", "ירוק 2 מטר"]
-  },
-  {
-    sku: "113260",
-    officialName: "לוח גבס ורוד 260 ע׳ 12.50 מ״מ (מעכב בעירה FR)",
-    category: "לוחות גבס ומחיצות",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["גבס ורוד", "גבס אדום", "גבס חסין אש", "לוח גבס ורוד 260", "גבס מעכב בעירה"]
-  },
-  {
-    sku: "114260",
-    officialName: "לוח גבס כחול 260 ע׳ 12.50 מ״מ (עמיד מים, אש וקול)",
-    category: "לוחות גבס ומחיצות",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["גבס כחול", "לוח גבס כחול", "גבס אקוסטי כחול", "לוח כחול 260"]
-  },
-
-  // --- בלוקים ---
-  {
-    sku: "10020",
-    officialName: "בלוק בטון חלול תקני 20 ס״מ",
-    category: "בלוקים ומחיצות",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: true,
-    aliases: ["בלוק 20", "בלוק בטון 20", "בלוק שחור 20", "בלוקים 20"]
-  },
-
-  // --- פקדונות לוגיסטיים ---
-  {
-    sku: "60002",
-    officialName: "פקדון שק גדול (בלה ריקה)",
-    category: "פקדונות אריזה",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["פקדון בלה", "שק גדול פקדון", "שוואל", "שואיל", "פקדון שק"]
-  },
-  {
-    sku: "60060",
-    officialName: "משטח עץ סבן תקני פקדון",
-    category: "פקדונות אריזה",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["משטח סבן", "פקדון משטח", "משטח עץ", "פקדון משטח 60060"]
-  },
-
-  // --- מק"טים חדשים: מודול זיכרון קשיח, מחירון סגירה וסדר ליקוט מבצעי ---
-  // א. מוצרי חצר ומגרש (מחסן 4 החרש — ליקוט: אורן)
-  {
-    sku: "15109",
-    officialName: "דבק קרמיקה 109 כרמית 25 ק״ג",
-    category: "דבקים ומליטה",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: true,
-    aliases: ["דבק 109", "דבק קרמיקה 109", "כרמית 109", "109 כרמית", "דבק קרמיקה 109 כרמית 25 קג"]
-  },
-  {
-    sku: "114200",
-    officialName: "לוח גבס כחול 2.00 מ׳ ע׳ 12.50 מ״מ",
-    category: "לוחות גבס ומחיצות",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["גבס כחול 2 מטר", "לוח גבס כחול 2.00", "לוח כחול 200", "גבס כחול 200"]
-  },
-  {
-    sku: "9570300",
-    officialName: "ניצב 0.5 70/300 (מספר 8)",
-    category: "פרופילים וקונסטרוקציה לגבס",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["ניצב 70/300", "ניצב 70", "ניצב 0.5 70", "ניצב מספר 8", "ניצב 8", "9570300"]
-  },
-  {
-    sku: "8570300",
-    officialName: "מסלול 0.5 70/300 (מספר 8)",
-    category: "פרופילים וקונסטרוקציה לגבס",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["מסלול 70/300", "מסלול 70", "מסלול 0.5 70", "מסלול מספר 8", "מסלול 8", "8570300"]
-  },
-  {
-    sku: "9550300",
-    officialName: "ניצב 0.5 50/300",
-    category: "פרופילים וקונסטרוקציה לגבס",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["ניצב 50/300", "ניצב 50", "ניצב 0.5 50", "9550300"]
-  },
-  {
-    sku: "8550300",
-    officialName: "מסלול 0.5 50/300",
-    category: "פרופילים וקונסטרוקציה לגבס",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["מסלול 50/300", "מסלול 50", "מסלול 0.5 50", "8550300"]
-  },
-  {
-    sku: "75300",
-    officialName: "ניצב אומגה תקן 300",
-    category: "פרופילים וקונסטרוקציה לגבס",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["אומגה תקן 300", "ניצב אומגה 300", "פרופיל אומגה", "אומגה 3 מטר", "75300"]
-  },
-  {
-    sku: "9876797",
-    officialName: "ניצב F47 אורך 3 מטר",
-    category: "פרופילים וקונסטרוקציה לגבס",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["ניצב F47", "פרופיל F47", "F47 3 מטר", "ניצב F-47", "9876797"]
-  },
-  {
-    sku: "9876798",
-    officialName: "מסלול F47 אורך 3 מטר",
-    category: "פרופילים וקונסטרוקציה לגבס",
-    defaultWarehouse: "סניף 4 החרש",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["מסלול F47", "מסלול F-47", "מסלול F47 3 מטר", "9876798"]
-  },
-
-  // ב. מוצרי חנות, גמר ופרזול (מחסן 1 התלמיד / דלפק החרש — ליקוט: שי)
-  {
-    sku: "53009",
-    officialName: "סופרקריל לבן 18 ליטר טמבור",
-    category: "צבעים וציפויים",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["סופרקריל לבן 18", "סופרקריל טמבור", "סופרקריל 18 ליטר", "צבע סופרקריל", "טמבור לבן 18", "53009"]
-  },
-  {
-    sku: "56201",
-    officialName: "אקווניר לאמבט 5 ליטר נירלט",
-    category: "צבעים וציפויים",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["אקווניר לאמבט", "אקווניר 5 ליטר", "אקווניר נירלט", "צבע לאמבטיה נירלט", "56201"]
-  },
-  {
-    sku: "56013",
-    officialName: "צבע סיד סינטטי לתקרות 18 ליטר",
-    category: "צבעים וציפויים",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["סיד סינטטי", "סיד לתקרות", "סיד 18 ליטר", "צבע לתקרות סיד", "56013"]
-  },
-  {
-    sku: "58053",
-    officialName: "דלי צבע לבן 18 ליטר (ריק)",
-    category: "ציוד וכלי עבודה",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["דלי צבע לבן 18", "דלי ריק 18 ליטר", "דלי לבן 18", "58053"]
-  },
-  {
-    sku: "58044",
-    officialName: "דלי עבודה שחור 10 ליטר",
-    category: "ציוד וכלי עבודה",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["דלי עבודה שחור", "דלי שחור 10 ליטר", "דלי פלסטיק שחור", "דלי בנאים", "58044"]
-  },
-  {
-    sku: "76011",
-    officialName: "בידוד מינרלי 12 ק״ג 24 מ״ר",
-    category: "בידוד וגבס",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["בידוד מינרלי 12 קג", "צמר זכוכית", "בידוד מינרלי 24 מר", "בידוד לגבס 12 קג", "76011"]
-  },
-  {
-    sku: "76012",
-    officialName: "בידוד צמר סלעים 24 ק״ג 12 מ״ר",
-    category: "בידוד וגבס",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["צמר סלעים 24 קג", "בידוד צמר סלעים", "צמר סלעים 12 מר", "צמר סלעים לגבס", "76012"]
-  },
-  {
-    sku: "24050",
-    officialName: "גליל קרטון גלי מגן ריצוף 50 מ״ר (מק״ט 24050 / 72050)",
-    category: "מיגון וכיסוי אתרים",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["קרטון גלי 50 מר", "מגן ריצוף", "גליל קרטון גלי", "קרטון להגנת ריצוף", "24050", "72050"]
-  },
-  {
-    sku: "14290",
-    officialName: "שפכטל יוניפלוט (UNIFLOTT) קנאוף 5 ק״ג",
-    category: "שפכטלים וגמר גבס",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["יוניפלוט", "UNIFLOTT", "יוניפלוט 5 קג", "קנאוף יוניפלוט", "שפכטל יוניפלוט", "14290"]
-  },
-  {
-    sku: "71793",
-    officialName: "פיבה FIBAFUSE 76 מ.א. (מק״ט 71793 / 71799)",
-    category: "סרטי שריון וגבס",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["פיבה פיוז", "FIBAFUSE", "סרט פיבה", "פיבהפיוז 76", "71793", "71799"]
-  },
-  {
-    sku: "71720",
-    officialName: "סרט פינה משתנה 30 מ.א. ריין",
-    category: "סרטי שריון וגבס",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["סרט פינה משתנה", "פינה משתנה ריין", "פינה משתנה 30 מטר", "סרט פינה ריין", "71720"]
-  },
-  {
-    sku: "6412010",
-    officialName: "נייר לטש שחור 120 (10 מ.א.)",
-    category: "ציוד וכלי עבודה",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["נייר לטש 120", "נייר זכוכית 120", "לטש שחור 120", "נייר שיוף 120", "6412010"]
-  },
-  {
-    sku: "41993",
-    officialName: "ספייסר לפילוס 3 מ״מ RLS (250 יח׳)",
-    category: "פילוס וריצוף",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["ספייסר פילוס 3 ממ", "ספייסרים RLS", "קליפסים לפילוס 3 ממ", "ספייסר 3 ממ 250 יח", "41993"]
-  },
-  {
-    sku: "41997",
-    officialName: "קלין לספייסר פילוס (250 יח׳)",
-    category: "פילוס וריצוף",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["קלין לספייסר", "קלינים לפילוס", "טריזים לפילוס", "קלין 250 יח", "41997"]
-  },
-  {
-    sku: "76206",
-    officialName: "בורג גבס 25 מ״מ 1000 יח׳ VERO",
-    category: "ברגים ופרזול",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["בורג גבס 25", "בורג 25 גבס", "ברגי גבס 25 ממ", "בורג ורו 25", "76206"]
-  },
-  {
-    sku: "76216",
-    officialName: "בורג גבס 35 מ״מ 1000 יח׳ VERO",
-    category: "ברגים ופרזול",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["בורג גבס 35", "בורג 35 גבס", "ברגי גבס 35 ממ", "בורג ורו 35", "76216"]
-  },
-  {
-    sku: "76133",
-    officialName: "בורג פחפח 13 מ״מ 1000 יח׳ VERO",
-    category: "ברגים ופרזול",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["בורג פחפח 13", "פחפח 13 ממ", "ברגי פחפח", "בורג לפחפח 1000", "76133"]
-  },
-  {
-    sku: "76193",
-    officialName: "בורג עדש לדיבל 7 (500 יח׳)",
-    category: "ברגים ופרזול",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["בורג עדש", "בורג לדיבל 7", "בורג ראש עדש", "עדש לדיבל 7", "76193"]
-  },
-  {
-    sku: "720497",
-    officialName: "דיבל 7 אדום (100 יח׳)",
-    category: "ברגים ופרזול",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["דיבל 7 אדום", "דיבל 7", "דיבלים 7 אדום", "דיבל אדום 100", "720497"]
-  },
-  {
-    sku: "76260",
-    officialName: "ערכת דבש שלישייה 100 יח׳",
-    category: "ברגים ופרזול",
-    defaultWarehouse: "סניף 1 התלמיד",
-    requiresBelaDeposit: false,
-    requiresPalletDeposit: false,
-    aliases: ["ערכת דבש", "ערכת דבש שלישיה", "דיבל דבש", "שלישיית דבש", "76260"]
-  }
-];
 /**
- * 1. שליפת הזמנות עבר מתוך קולקציית orders ב-Firestore עם גיבוי מקומי
+ * 1. שליפת הזמנות עבר מתוך קולקציית orders ב-Firestore
  */
 async function getClientPastOrdersFromFirestore(comaxIdOrName: string) {
-  if (!comaxIdOrName) return []
-  if (db) {
-    try {
-      const ordersCol = collection(db, "orders")
-      const cleanQuery = String(comaxIdOrName).trim()
+  if (!db || !comaxIdOrName) return []
+  try {
+    const ordersCol = collection(db, "orders")
+    const cleanQuery = String(comaxIdOrName).trim()
 
-      // חיפוש לפי מספר קומקס
-      const qByComax = query(ordersCol, where("comaxId", "==", cleanQuery), limit(3))
-      let snap = await getDocs(qByComax)
+    // חיפוש לפי מספר קומקס
+    const qByComax = query(ordersCol, where("comaxId", "==", cleanQuery), limit(3))
+    let snap = await getDocs(qByComax)
 
-      // אם לא נמצא לפי קומקס, חיפוש לפי שם לקוח
-      if (snap.empty) {
-        const qByName = query(ordersCol, where("clientName", "==", cleanQuery), limit(3))
-        snap = await getDocs(qByName)
-      }
-
-      if (!snap.empty) {
-        return snap.docs.map((dSnap) => {
-          const d = dSnap.data()
-          let dateStr = ""
-          if (d.receiptDate?.seconds) {
-            dateStr = new Date(d.receiptDate.seconds * 1000).toLocaleDateString("he-IL")
-          } else if (d.receiptDate) {
-            dateStr = String(d.receiptDate)
-          }
-
-          return {
-            orderId: d.orderId,
-            date: dateStr,
-            products: d.rawProducts,
-            driver: d.assignedDriver,
-            warehouse: d.warehouse,
-            status: d.deliveryStatus,
-          }
-        })
-      }
-    } catch {
-      // המשך חלק לגיבוי ללא זיהום לוגים
+    // אם לא נמצא לפי קומקס, חיפוש לפי שם לקוח
+    if (snap.empty) {
+      const qByName = query(ordersCol, where("clientName", "==", cleanQuery), limit(3))
+      snap = await getDocs(qByName)
     }
-  }
 
-  // גיבוי מבוסס לקוח היסטורי אם קיים במאגר
-  const client = findBestClientMatch(comaxIdOrName)
-  if (client) {
-    return [
-      {
-        orderId: `ORD-${client.comaxId}-PREV`,
-        date: "שבוע שעבר",
-        products: `אספקת חומרי מליטה ובלות לאתר ${client.name}`,
-        driver: "חכמת (מרצדס מנוף)",
-        warehouse: "סניף 4 החרש",
-        status: "סופק",
-      },
-    ]
-  }
+    return snap.docs.map((dSnap) => {
+      const d = dSnap.data()
+      let dateStr = ""
+      if (d.receiptDate?.seconds) {
+        dateStr = new Date(d.receiptDate.seconds * 1000).toLocaleDateString("he-IL")
+      } else if (d.receiptDate) {
+        dateStr = String(d.receiptDate)
+      }
 
-  return []
+      return {
+        orderId: d.orderId,
+        date: dateStr,
+        products: d.rawProducts,
+        driver: d.assignedDriver,
+        warehouse: d.warehouse,
+        status: d.deliveryStatus,
+      }
+    })
+  } catch (err) {
+    console.warn("שגיאה בשליפת הזמנות עבר מ-Firestore:", err)
+    return []
+  }
 }
 
 /**
- * 2. איתור מק"טים תואמים מתוך logistics_catalog עם גיבוי מקומי
+ * 2. איתור מק"טים תואמים מתוך logistics_catalog ב-Firestore
  */
 async function matchCatalogFromFirestore(text: string) {
-  if (!text) return []
-  const lowerText = text.toLowerCase()
-
-  // 1. חיפוש חי במילון הלוגיסטי המלא מגוגל שיטס (2,180+ מק"טים)
+  if (!db || !text) return []
   try {
-    const liveSheet = await searchSheetLogistics(text, { limit: 5 })
-    if (liveSheet.items.length > 0) {
-      return liveSheet.items.map((item) => {
-        const depositStr = `${item.deposits || ""} ${item.depositsSecondary || ""}`
-        return {
+    const catalogSnap = await getDocs(collection(db, "logistics_catalog"))
+    const lowerText = text.toLowerCase()
+    const matches: Array<{
+      sku: string
+      name: string
+      category?: string
+      warehouse?: string
+      requiresBela?: boolean
+      requiresPallet?: boolean
+    }> = []
+
+    catalogSnap.forEach((docSnap) => {
+      const item = docSnap.data()
+      const aliases: string[] = Array.isArray(item.aliases) ? item.aliases : [item.officialName || ""]
+      const hasMatch = aliases.some((a: string) => a && lowerText.includes(String(a).toLowerCase()))
+
+      if (hasMatch) {
+        matches.push({
           sku: item.sku,
-          name: item.name,
+          name: item.officialName,
           category: item.category,
-          warehouse: item.warehouse || item.originWarehouse || undefined,
-          requiresBela: /בלה|60002/.test(depositStr),
-          requiresPallet: /משטח|60060|פקדון/.test(depositStr),
-        }
-      })
-    }
-  } catch {
-    // המשך ל-Firestore / גיבוי מקומי
-  }
-
-  if (db) {
-    try {
-      const catalogSnap = await getDocs(collection(db, "logistics_catalog"))
-      if (!catalogSnap.empty) {
-        const matches: Array<{
-          sku: string
-          name: string
-          category?: string
-          warehouse?: string
-          requiresBela?: boolean
-          requiresPallet?: boolean
-        }> = []
-
-        catalogSnap.forEach((docSnap) => {
-          const item = docSnap.data()
-          const aliases: string[] = Array.isArray(item.aliases) ? item.aliases : [item.officialName || ""]
-          const hasMatch = aliases.some((a: string) => a && lowerText.includes(String(a).toLowerCase()))
-
-          if (hasMatch) {
-            matches.push({
-              sku: item.sku,
-              name: item.officialName,
-              category: item.category,
-              warehouse: item.defaultWarehouse,
-              requiresBela: Boolean(item.requiresBelaDeposit),
-              requiresPallet: Boolean(item.requiresPalletDeposit),
-            })
-          }
+          warehouse: item.defaultWarehouse,
+          requiresBela: Boolean(item.requiresBelaDeposit),
+          requiresPallet: Boolean(item.requiresPalletDeposit),
         })
-
-        if (matches.length > 0) {
-          return matches.slice(0, 5)
-        }
       }
-    } catch {
-      // המשך חלק לגיבוי קטלוגי סטטי
-    }
+    })
+
+    return matches.slice(0, 5)
+  } catch (err) {
+    console.warn("שגיאה בסריקת logistics_catalog מ-Firestore:", err)
+    return []
   }
-
-  // קטלוג מקומי מגובה
-  const staticMatches: Array<{
-    sku: string
-    name: string
-    category?: string
-    warehouse?: string
-    requiresBela?: boolean
-    requiresPallet?: boolean
-  }> = []
-
-  STATIC_LOGISTICS_CATALOG.forEach((item) => {
-    const hasMatch = item.aliases.some((a: string) => a && lowerText.includes(String(a).toLowerCase()))
-    if (hasMatch) {
-      staticMatches.push({
-        sku: item.sku,
-        name: item.officialName,
-        category: item.category,
-        warehouse: item.defaultWarehouse,
-        requiresBela: item.requiresBelaDeposit,
-        requiresPallet: item.requiresPalletDeposit,
-      })
-    }
-  })
-
-  return staticMatches.slice(0, 5)
 }
 
 interface ChatMessage {
@@ -834,25 +122,26 @@ interface ChatMessage {
  */
 async function generateWithProviderFallback(
   systemInstruction: string,
-  messages: ChatMessage[],
-  requestedModel?: string
+  messages: ChatMessage[]
 ): Promise<string> {
-  // 1. ניסיון ראשי: Gemini עם רוטציית מפתחות ומודלים פעילים
-  if (hasConfiguredGeminiKeys()) {
+  // 1. ניסיון ראשי: Gemini
+  if (process.env.GEMINI_API_KEY) {
     try {
-      const contents = messages.map((m) => ({
-        role: m.role === "assistant" ? ("model" as const) : ("user" as const),
+      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+      const contents = messages.map(m => ({
+        role: m.role === "assistant" ? "model" : "user",
         parts: [{ text: m.content }],
-      }))
-      const res = await generateGeminiWithRotation({
+      }));
+
+      const res = await ai.models.generateContent({
+        model: "gemini-3.6-flash",
         contents,
-        systemInstruction,
-        requestedModel,
-        lowLatencyThinking: true,
-      })
-      if (res.text) return res.text
-    } catch {
-      console.warn("Gemini provider fallback exhausted, moving to OpenAI/Anthropic...")
+        config: { systemInstruction },
+      });
+
+      if (res.text) return res.text;
+    } catch (err: any) {
+      console.warn("Gemini נכשל או חרג ממכסה (429/503), עובר ל-OpenAI...");
     }
   }
 
@@ -881,8 +170,8 @@ async function generateWithProviderFallback(
       if (res.ok && data.choices?.[0]?.message?.content) {
         return data.choices[0].message.content;
       }
-    } catch {
-      console.warn("OpenAI fallback failed, moving to Anthropic...");
+    } catch (err) {
+      console.warn("OpenAI נכשל או חרג ממכסה, עובר ל-Anthropic...");
     }
   }
 
@@ -913,15 +202,13 @@ async function generateWithProviderFallback(
       if (res.ok && data.content?.[0]?.text) {
         return data.content[0].text;
       }
-    } catch {
-      console.warn("Anthropic fallback failed");
+    } catch (err) {
+      console.error("גם Anthropic נכשל:", err);
     }
   }
 
-  return "";
+  throw new Error("כל ספקי ה-AI (Gemini, OpenAI, Anthropic) מוצו או אינם זמינים כרגע.");
 }
-
-const generateMultiProviderFallback = generateWithProviderFallback;
 /**
  * POST /api/chat
  *
@@ -930,11 +217,8 @@ const generateMultiProviderFallback = generateWithProviderFallback;
  */
 export async function POST(req: Request) {
   try {
-    // אתחול רקע לא-חוסם של מאגר הזיכרון
-    void ensureLearnedKnowledgeBootstrapped()
-
     const body = await req.json().catch(() => ({}))
-    const { messages, currentDate, currentTime, userId, deviceId, model: requestedModel } = body
+    const { messages, currentDate, currentTime, userId, deviceId } = body
 
     if (!messages || !Array.isArray(messages)) {
       return new Response(JSON.stringify({ error: "Invalid request: messages array required" }), {
@@ -943,31 +227,28 @@ export async function POST(req: Request) {
       })
     }
 
-    const authHeader = req.headers.get("authorization") || ""
-    const bearerToken = /^Bearer\s+/i.test(authHeader)
-      ? authHeader.replace(/^Bearer\s+/i, "").trim()
-      : undefined
-
-    // 🔒 מנגנון נעילת מכשיר (Device Binding) עם מטמון 60 שניות למניעת השהיות
+    // 🔒 מנגנון נעילת מכשיר (Device Binding) ומניעת התחזות
     const clientIp = req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || "unknown-ip"
     const userAgent = req.headers.get("user-agent") || ""
-    const targetUserId = userId || "user_rami_masarweh"
-    const deviceCacheKey = `${targetUserId}:${deviceId || "none"}`
-    let verifiedUser: VerifiedChatUser | null = null
+    let verifiedUser: {
+      userId: string
+      name: string
+      role: string
+      phone: string
+      boundDeviceModel?: string | null
+      boundDeviceId?: string | null
+    } | null = null
 
-    const cachedDevice = deviceId ? verifiedDeviceCache.get(deviceCacheKey) : undefined
-    if (cachedDevice && Date.now() - cachedDevice.cachedAt < VERIFIED_DEVICE_CACHE_TTL_MS) {
-      verifiedUser = cachedDevice.user
-    } else if (db) {
+    if (db) {
       try {
+        const targetUserId = userId || "user_rami_masarweh"
         const userDocRef = doc(db, "authorized_users", targetUserId)
-        const userSnap = await Promise.race([
-          getDoc(userDocRef),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 900)),
-        ])
+        const userSnap = await getDoc(userDocRef)
 
-        if (userSnap && userSnap.exists()) {
+        if (userSnap.exists()) {
           const userData = userSnap.data() as AuthorizedUser
+
+          // איסוף כל מזהי המכשירים המאושרים
           const allowedDevices: string[] = Array.isArray(userData.allowedDeviceIds)
             ? [...userData.allowedDeviceIds]
             : []
@@ -975,9 +256,11 @@ export async function POST(req: Request) {
             allowedDevices.push(userData.boundDeviceId)
           }
 
+          // בדיקה האם המשתמש כבר הופעל
           if (!userData.isActivated || allowedDevices.length === 0) {
+            // עבור ראמי בסביבת הפיתוח - נעילת מכשיר אוטומטית אם טרם הופעל
             if (targetUserId === "user_rami_masarweh" && deviceId) {
-              void updateDoc(userDocRef, {
+              await updateDoc(userDocRef, {
                 boundDeviceId: deviceId,
                 boundDeviceModel: "מכשיר מנהל ראשי (Samsung/Workstation)",
                 allowedDeviceIds: arrayUnion(deviceId),
@@ -985,7 +268,7 @@ export async function POST(req: Request) {
                 activationToken: null,
                 boundAt: serverTimestamp(),
                 lastAccessAt: serverTimestamp(),
-              }).catch(() => {})
+              })
               verifiedUser = {
                 userId: userData.userId,
                 name: userData.name,
@@ -1011,18 +294,12 @@ export async function POST(req: Request) {
               )
             }
           } else {
-            let isDeviceAuthorized = Boolean(deviceId && allowedDevices.includes(deviceId))
-
-            if (!isDeviceAuthorized && targetUserId === "user_rami_masarweh" && deviceId) {
-              void updateDoc(userDocRef, {
-                allowedDeviceIds: arrayUnion(deviceId),
-                lastAccessAt: serverTimestamp(),
-              }).catch(() => {})
-              isDeviceAuthorized = true
-            }
+            // בדיקה האם ה-deviceId הנוכחי כלול במערך allowedDeviceIds
+            const isDeviceAuthorized = Boolean(deviceId && allowedDevices.includes(deviceId))
 
             if (!isDeviceAuthorized) {
-              void addDoc(collection(db, "security_alerts"), {
+              // מכשיר לא מאושר - נדרש אימות OTP / צימוד מכשיר נוסף
+              await addDoc(collection(db, "security_alerts"), {
                 userId: userData.userId,
                 userName: userData.name,
                 attemptedDeviceId: deviceId || "unknown",
@@ -1050,7 +327,8 @@ export async function POST(req: Request) {
               )
             }
 
-            void updateDoc(userDocRef, {
+            // עדכון זמן גישה אחרון
+            await updateDoc(userDocRef, {
               lastAccessAt: serverTimestamp(),
             }).catch(() => {})
 
@@ -1064,91 +342,14 @@ export async function POST(req: Request) {
             }
           }
         }
-      } catch {
-        // התעלמות משגיאות הרשאות בסביבת פיתוח
+      } catch (authErr) {
+        console.warn("Device binding check skipped due to error:", authErr)
       }
     }
 
-    if (!verifiedUser) {
-      verifiedUser = {
-        userId: "user_rami_masarweh",
-        name: "ראמי מסארוה",
-        role: "מנהל תפעול וסדרן ראשי",
-        phone: "050-8860896",
-        boundDeviceModel: "מכשיר מנהל ראשי (Samsung/Workstation)",
-        boundDeviceId: deviceId || "dev_saban_default",
-      }
-    }
-    if (deviceId) {
-      verifiedDeviceCache.set(deviceCacheKey, { user: verifiedUser, cachedAt: Date.now() })
-    }
-
-    const latestUserObj = [...messages]
-      .reverse()
-      .find((m: { role: string; content?: string; imageData?: string }) => m.role === "user")
-    const latestUserMessage = (latestUserObj?.content || "").trim()
-    const hasImage = Boolean(
-      latestUserObj?.imageData &&
-        typeof latestUserObj.imageData === "string" &&
-        latestUserObj.imageData.startsWith("data:image/")
-    )
-
-    // זיהוי כוונה וטריגרי לימוד מראש לפני פנייה למודלים
-    const intentClassification = classifyChatIntent(latestUserMessage, messages)
-    const trigger = detectAndExtractLearningTrigger(latestUserMessage)
-    const isOneSignalCommand = /onesignal|דחיפת התראה|התראה למערכת/i.test(latestUserMessage)
-
-    // ⚡ שכבת שליפה מהירה (0 קריאות Gemini!):
-    // בדיקת מטמון (זיכרון -> Firestore -> מנוע דטרמיניסטי -> גיליון לוג_שאלות_ותשובות)
-    if (!trigger.isLearningTrigger && !isOneSignalCommand && !hasImage) {
-      const qaLookup = await lookupFastQaAnswer(latestUserMessage, {
-        intent: intentClassification.intent,
-        hasImage,
-        messageCount: messages.length,
-        isLearningTrigger: false,
-        firebaseIdToken: bearerToken,
-      })
-
-      if (qaLookup.hit && qaLookup.record) {
-        const hitHeaders: Record<string, string> = {
-          "Content-Type": "text/plain; charset=utf-8",
-          "Cache-Control": "no-cache, no-transform",
-          "X-Noa-Intent": intentClassification.intent,
-          "X-Noa-Sub-Intent": intentClassification.subIntent,
-          "X-Noa-Cache": "HIT",
-          "X-Noa-Cache-Source": qaLookup.record.source,
-          "X-Noa-Cache-Key": qaLookup.record.cacheKey,
-          "X-Noa-AI-Saved": "true",
-        }
-
-        // אם התשובה נוצרה מהמנוע הדטרמיניסטי או לראשונה — נשמור ברקע ל-Firestore ולגיליון לוג_שאלות_ותשובות
-        if (qaLookup.record.source === "DETERMINISTIC_KNOWLEDGE") {
-          void persistQaAnswer({
-            question: latestUserMessage,
-            answer: qaLookup.record.answer,
-            source: "DETERMINISTIC_KNOWLEDGE",
-            intent: intentClassification.intent,
-            subIntent: intentClassification.subIntent,
-            sku: qaLookup.record.sku,
-            userName: verifiedUser.name,
-            aiSaved: true,
-            firebaseIdToken: bearerToken,
-          }).catch(() => {})
-        }
-
-        return new Response(qaLookup.record.answer, { headers: hitHeaders })
-      }
-    }
-
-    // בדיקת קיום מפתח API כלשהו בסביבת השרת (Gemini / OpenAI / Anthropic)
-    const hasKey =
-      hasConfiguredGeminiKeys() ||
-      Boolean(process.env.OPENAI_API_KEY) ||
-      Boolean(process.env.ANTHROPIC_API_KEY)
-
-    if (!hasKey) {
+    if (!process.env.GEMINI_API_KEY) {
       return new Response(
-        "לא נמצא מפתח API מוגדר בסביבת השרת. יש להגדיר GEMINI_API_KEY, OPENAI_API_KEY או ANTHROPIC_API_KEY.",
+        "Please provide a GEMINI_API_KEY in your environment to chat with the AI assistant.",
         {
           status: 200,
           headers: { "Content-Type": "text/plain; charset=utf-8" },
@@ -1170,7 +371,7 @@ export async function POST(req: Request) {
         const commaIndex = msg.imageData.indexOf(",")
         if (commaIndex !== -1) {
           const mimeMatch = msg.imageData.substring(0, commaIndex).match(/data:(.*?);/)
-          const mimeType = mimeMatch?.[1] || "image/jpeg"
+          const mimeType = mimeMatch ? mimeMatch : "image/jpeg"
           const base64Data = msg.imageData.substring(commaIndex + 1)
           parts.push({
             inlineData: {
@@ -1202,6 +403,7 @@ export async function POST(req: Request) {
       })
     }
 
+    // Ensure first message is from user
     if (contents[0].role === "model") {
       contents.unshift({
         role: "user",
@@ -1248,14 +450,16 @@ export async function POST(req: Request) {
     } else if (timeInMinutes >= 9 * 60 + 30 && timeInMinutes < 13 * 60 + 30) {
       currentPhaseKey = "midday_friction"
       currentPhaseDescription = "09:30 - 13:30 (בלת\"מים בשטח, אתרים חסומים, עיכובי מנוף, בדיקות אשראי): נועה משמשת כפילטר בטיחות ואשראי. עומדת כחומה בצורה על מזומן מראש ולא מאשרת יציאה ללא אישור כספי."
-    } else if (timeInMinutes >= 13 * 60 + 30 && timeInMinutes < 18 * 60) {
+    } else if (timeInMinutes >= 13 * 60 + 30 && timeInMinutes < 17 * 60) {
       currentPhaseKey = "afternoon_audit"
-      currentPhaseDescription = "13:30 - 18:00 (סגירת מעגל תעודות, סיכום מול ורד/גליה, לקראת 18:00 הפקת דוח סוף יום שיקוף פניות לקוחות ואספקות לקבוצה ולהנהלה): עזרי לו לעשות סדר, לסגור תעודות, ולהפיק את דוח סוף היום המחייב לפי המבנה המוגדר."
+      currentPhaseDescription = "13:30 - 16:30 (סגירת מעגל תעודות, סיכום מול ורד, הכנת סידור למחר): עזרי לו לעשות סדר – מה נסגר, מה תקוע מול ורד או גליה, ואיזה משאיות חזרו לחצר."
     } else {
       currentPhaseKey = "evening_build"
-      currentPhaseDescription = "18:00 ואילך (חזרה לטייבה, זמן משפחה, מצב פיתוח, ארכיטקטורה וקוד): היי שותפה טכנית מלאה ברמת קוד, ארכיטקטורה ו-Clean Code של מערכת סידור ח.סבן חומרי בנין."
+      currentPhaseDescription = "17:00 ואילך (חזרה לטייבה, זמן משפחה, מצב פיתוח, ארכיטקטורה וקוד): היי שותפה טכנית מלאה ברמת קוד, ארכיטקטורה ו-Clean Code של מערכת SabanOS."
     }
 
+    // Check if the latest user message matches any historical client
+    const latestUserMessage = [...messages].reverse().find((m: { role: string; content: string }) => m.role === "user")?.content || ""
     const matchedClient = findBestClientMatch(latestUserMessage)
     const matchingClients = !matchedClient && latestUserMessage.length > 2 ? searchClients(latestUserMessage) : []
 
@@ -1287,120 +491,90 @@ ${matchingClients.map((c) => `- לקוח קומקס ${c.comaxId}: ${c.name} (${c
 `
     }
 
-    const recentUserTurns = messages
-      .filter((m: { role: string; content: string }) => m.role === "user")
-      .slice(0, -1)
-      .map((m: { role: string; content: string }) => m.content)
+    // 🔥 שליפת נתוני אמת חיים מ-Firestore (הזמנות עבר + מק"טים מותאמים)
+    let firestoreContextPrompt = ""
 
     const targetComaxId = matchedClient?.comaxId || ""
     const targetClientName = matchedClient?.name || latestUserMessage
-    const shouldFetchOrders = Boolean(
-      matchedClient || /הזמנ|היסטורי|שחזר|לקוח|אתר|קומקס|סופק/i.test(latestUserMessage)
-    )
 
-    // ⚡ הרצה מקבילית של כל שליפות ההקשר (Promise.all) במקום המתנה טורית איטית
-    const learningPromise =
-      trigger && trigger.isLearningTrigger && trigger.rule
-        ? saveLearnedFact(trigger.rule, trigger.category, trigger.entity)
-            .then((savedDocId) => `
-### ⚡ אירוע למידה בזמן אמת מהודעה זו:
-- ראמי לימד אותך כרגע כלל חדש: "${trigger.rule}"
-- קטגוריה שסווגה: ${trigger.category}${trigger.entity ? ` | ישות מזוהה: ${trigger.entity}` : ""}
-- הכלל נצרב ונשמר בהצלחה בענן Firestore (מזהה מסמך: ${savedDocId}) במאגר הזיכרון לכל השיחות הבאות.
-- **הנחיית אישור לראמי:** אשרי לו בחום ובביטחון שהכלל נצרב בזיכרון הקבוע שלך בענן.`)
-            .catch(() => "")
-        : Promise.resolve("")
-
-    const [
-      learningConfirmationNote,
-      pastOrders,
-      catalogMatches,
-      productMediaPrompt,
-      targetedProductSnippet,
-      counterBundle,
-      oneSignalResult,
-    ] = await Promise.all([
-      learningPromise,
-      shouldFetchOrders ? getClientPastOrdersFromFirestore(targetComaxId || targetClientName) : Promise.resolve([]),
-      matchCatalogFromFirestore(latestUserMessage),
-      buildProductMediaPrompt(),
-      buildTargetedProductMediaSnippet(latestUserMessage),
-      intentClassification.intent === "counter_sales_training"
-        ? retrieveVerifiedCounterKnowledge(latestUserMessage, recentUserTurns, intentClassification.intent)
-        : Promise.resolve(null),
-      isOneSignalCommand
-        ? sendOneSignalPush({
-            appId: process.env.ONESIGNAL_APP_ID?.trim(),
-            apiKey: process.env.ONESIGNAL_REST_API_KEY?.trim(),
-            message: latestUserMessage,
-            title: "נועה AI ❤️ | ח. סבן חומרי בניין",
-          }).catch((e: unknown) => ({ success: false, error: e instanceof Error ? e.message : String(e) }))
-        : Promise.resolve(null),
-    ])
-
-    const activeLearnedRules = await getActiveLearnedKnowledge(25)
-
-    let firestoreContextPrompt = ""
+    // 1. שליפת הזמנות עבר של הלקוח מ-Firestore
+    const pastOrders = await getClientPastOrdersFromFirestore(targetComaxId || targetClientName)
     if (pastOrders.length > 0) {
       firestoreContextPrompt += `
 ### 📜 היסטוריית הזמנות עבר מתוך קולקציית orders ב-Firestore (מערכת מאוחדת):
-${pastOrders.map((o) => `- **הזמנה ${o.orderId}** (${o.date}) | מחסן: ${o.warehouse} | נהג: ${o.driver}
+${pastOrders.map((o) => `- **הזמנה ${o.orderId}** (${o.date}) | מחסן: ${o.warehouse} \vert{} נהג: ${o.driver}
   פירוט מוצרים שסופקו: ${o.products}
   סטטוס אספקה: ${o.status || "סופק"}`).join("\n")}
 `
     }
 
+    // 2. איתור מק"טים רלוונטיים מתוך קולקציית logistics_catalog ב-Firestore
+    const catalogMatches = await matchCatalogFromFirestore(latestUserMessage)
     if (catalogMatches.length > 0) {
       firestoreContextPrompt += `
-### 📦 מק"טים רשמיים שזוהו מתוך קולקציית logistics_catalog / הגיליון:
-${catalogMatches.map((c) => `- מק"ט: **${c.sku}** | מוצר: ${c.name} | מחסן: ${c.warehouse} | פקדון בלה: ${c.requiresBela ? "חובה (60002)" : "פטור"} | פקדון משטח: ${c.requiresPallet ? "חובה (60060)" : "פטור"}`).join("\n")}
+### 📦 מק"טים רשמיים שזוהו מתוך קולקציית logistics_catalog ב-Firestore:
+${catalogMatches.map((c) => `- מק"ט: **${c.sku}** | מוצר: ${c.name} \vert{} מחסן: ${c.warehouse} | פקדון בלה: ${c.requiresBela ? "חובה (60002)" : "פטור"} \vert{} פקדון משטח: ${c.requiresPallet ? "חובה (60060)" : "פטור"}`).join("\n")}
 `
     }
 
+    // Handle OneSignal push requests directly if requested
     let oneSignalStatusNote = ""
-    if (oneSignalResult) {
-      if ("success" in oneSignalResult && oneSignalResult.success) {
-        const res = oneSignalResult as { id?: string; recipients?: number; authUsed?: string }
+    if (/onesignal|דחיפת התראה|התראה למערכת/i.test(latestUserMessage)) {
+      const appId = process.env.ONESIGNAL_APP_ID || "8f9c9417-530c-41e2-8a65-850d10758258"
+      const apiKey = process.env.ONESIGNAL_REST_API_KEY
+      try {
+        const pushResult = await sendOneSignalPush({
+          appId,
+          apiKey,
+          message: latestUserMessage,
+          title: "נועה AI ❤️ | ח. סבן חומרי בניין",
+        })
+        if (pushResult.success) {
+          oneSignalStatusNote = `\n\n### 🔔 סטטוס דחיפת התראה ל-OneSignal:
+- ההתראה נדחפה בהצלחה למערכת OneSignal עם חותמת מענה רשמית מנועה!
+- מזהה התראה (Notification ID): ${pushResult.id || "מאושר"}
+- נמענים רשומים: ${pushResult.recipients || 0}
+- שיטת אימות שנבחרה: ${pushResult.authUsed || "Key"}
+- צייני לראמי בביטחון ובחום שההתראה נדחפה בהצלחה למערכת עם חותמת רשמית וזמן מדויק.`
+        } else {
+          oneSignalStatusNote = `\n\n### 🔔 סטטוס דחיפת התראה ל-OneSignal:
+- סטטוס תגובה משרתי OneSignal: ${JSON.stringify(pushResult.error)}
+- צייני לראמי את הפרטים.`
+        }
+      } catch (e: unknown) {
+        const errMsg = e instanceof Error ? e.message : String(e)
         oneSignalStatusNote = `\n\n### 🔔 סטטוס דחיפת התראה ל-OneSignal:
-- ההתראה נדחפה בהצלחה למערכת OneSignal (ID: ${res.id || "מאושר"}, נמענים: ${res.recipients || 0}, אימות: ${res.authUsed || "Key"}).`
-      } else {
-        oneSignalStatusNote = `\n\n### 🔔 סטטוס דחיפת התראה ל-OneSignal:
-- תגובת OneSignal: ${JSON.stringify(oneSignalResult)}`
+- כשל תקשורת מול OneSignal: ${errMsg}`
       }
     }
 
     // Training Videos and Technical Demonstrations
     const matchedTrainingVideos = findTrainingVideos(latestUserMessage)
-    const trainingVideosWithUrls = TRAINING_PRODUCTS.filter((p) => Boolean(p.youtubeUrl))
-    const matchedVideosWithUrls = matchedTrainingVideos.filter((v) => Boolean(v.youtubeUrl))
+    const isVideoOrTechnical = /סרטון|וידאו|הדרכה|יוטיוב|youtube|video|מדריך|איך ליישם|איך להרכיב|איך לפרוק|איטום|גבס|מנוף|דבק|סיקה/i.test(latestUserMessage)
 
     const trainingVideosPrompt = `
 ### 🎥 הצגת סרטוני וידאו והדרכות מקצועיות:
-כאשר המשתמש מבקש סרטון או הדרכה טכנית — צרפי את קישור היוטיוב בשורה נפרדת לחלוטין עם שורות ריקות מעליו ומתחתיו.
-מאגר סרטוני מוצרים:
-${trainingVideosWithUrls.slice(0, 8).map((p) => `- **${p.name}** (מק"ט: ${p.sku}): ${p.youtubeUrl}`).join("\n")}
+כאשר המשתמש מבקש סרטון, או כאשר מדובר בהדרכה טכנית (למשל: יישום איטום סיקה, הרכבת מחיצות גבס, בטיחות מנוף, דבק קרמיקה, טיח תרמי, ברזל ורשתות):
+- צרפי את קישור היוטיוב המלא בשורה נפרדת:
+https://www.youtube.com/watch?v=[VIDEO_ID]
+- הממשק יזהה את הקישור אוטומטית ויציג אותו כנגן וידאו מובנה בתוך השיחה.
+- לעולם אל תצרפי את הקישור בתוך משפט; מקמי אותו בשורה נפרדת עם שורות ריקות מעליו ומתחתיו.
+
+מאגר סרטוני מוצרים לדוגמה לשליפה לפי מילות מפתח:
+${TRAINING_PRODUCTS.map((p) => `- מוצר: **${p.name}** (מק"ט: ${p.sku}) \vert{} מילות מפתח: [${p.keywords.slice(0, 6).join(", ")}]
+  קישור יוטיוב רשמי: ${p.youtubeUrl}
+  שלבים מרכזיים: ${p.keyTechnicalSteps.slice(0, 2).join("; ")}`).join("\n")}
 ${
-  matchedVideosWithUrls.length > 0
-    ? `\n### 💡 סרטון הדרכה תואם להודעה:\n${matchedVideosWithUrls
-        .slice(0, 2)
-        .map((v) => `* **${v.name}**\n  ${v.youtubeUrl}\n  דגשים: ${v.keyTechnicalSteps.join(" | ")}`)
-        .join("\n")}`
+  matchedTrainingVideos.length > 0
+    ? `\n### 💡 סרטון הדרכה שנמצא בהתאמה ישירה להודעה:
+${matchedTrainingVideos.slice(0, 2).map((v) => `* **${v.name}**
+  קישור להטמעה בשורה נפרדת:
+  ${v.youtubeUrl}
+  דגשים טכניים: ${v.keyTechnicalSteps.join(" | ")}
+  בטיחות: ${(v.safetyNotes || []).join(" | ")}`).join("\n")}`
     : ""
 }
 `
-
-    if (counterBundle) {
-      counterBundle.subIntent = intentClassification.subIntent
-    }
-
-    let learnedMemoryPrompt = ""
-    if (activeLearnedRules.length > 0 || learningConfirmationNote) {
-      learnedMemoryPrompt = `
-### 🧠 ידע ונסיון נצבר שנלמד משיחות קודמות עם ראמי (Learned Memory):
-${activeLearnedRules.join("\n")}
-${learningConfirmationNote}
-`
-    }
 
     const verifiedIdentityBanner = verifiedUser
       ? `
@@ -1425,98 +599,28 @@ ${learningConfirmationNote}
 [הודעה מאומתת מאת: ראמי מסארוה | תפקיד: מנהל תפעול וסדרן ראשי]
 `
 
-    const counterTrainingSystemInstruction = counterBundle
-      ? `את **נועה — מדריכת הדלפק החכמה** של חברת "ח. סבן חומרי בניין (1994) בע״מ".
-
-### 🎯 הגדרת תפקיד קשיחה (Smart Counter Training & Sales Copilot):
-- **הנציג בדלפק הוא המשתמש.** **הלקוח הוא הדמות שבסיטואציה.**
-- **אינך צ'אט שירות לקוחות ואינך מדברת ישירות עם הלקוח!** תפקידך לנתח את הסיטואציה, לשלוף ידע ומוצרים מאומתים ממקורות החברה, וללמד את הנציג כיצד לאבחן את הצורך ואיך לתת מענה מקצועי ללקוח.
-- **זמן נוכחי:** ${effectiveDate}, ${effectiveTime}.
-- **סיווג הפנייה הנוכחית:** ${intentClassification.subIntent}
-
-${learnedMemoryPrompt}
-${formatCounterKnowledgeForPrompt(counterBundle)}
-${targetedProductSnippet}
-
----
-
-### 🔄 תהליך העבודה המחייב שלך (5 שלבים):
-
-1. **שלב א — הבנת בקשת הלקוח:**
-   זהי האם הפנייה היא בקשה למוצר, בעיה/תקלה, תיאור פרויקט, השוואת מוצרים, התנגדות למחיר, בקשה להמלצה מקצועית או מוצר משלים.
-   אם הנציג שלח רק כותרת תרחיש (כגון "לקוח מבקש מוצר.", "לקוח מתאר בעיה.", "התאמת מערכת לעבודה.", "השוואה בין מוצרים.", "התמודדות עם התנגדות למחיר.", "הדרכה על מוצר חדש."), פתחי בקצרה והזמיני אותו לתאר את פרטי המקרה בשאלת אבחון אחת ממוקדת.
-
-2. **שלב ב — אבחון (קריטי לפני מתן המלצה):**
-   אם חסרים פרטים קריטיים כדי להתאים פתרון (כגון: סוג תשתית, פנים או חוץ, תשתית חדשה או קיימת, קיום רטיבות פעילה, מידות או היקף עבודה, גג בטון חשוף / מרוצף / שכבת איטום קיימת):
-   - **שאלי את הנציג שאלת אבחון אחת בלבד בכל פעם!**
-   - **אל תעמיסי רשימת שאלות ואל תסיקי מסקנות או תמליצי על חומר ספציפי לפני שיש נתוני תשתית.**
-   - בדוגמה כמו "לקוח מבקש חומר לאיטום הגג והיו לו נזילות בחורף", עצרי בשלב האבחון והסבירי לנציג בקצרה מה לברר תחילה בשאלה אחת ממוקדת (לדוגמה: "חשוב לברר קודם מה מצב הגג ומה מקור חדירת המים. האם מדובר בגג בטון חשוף, בגג מרוצף או בגג עם שכבת איטום קיימת?").
-
-3. **שלב ג — שליפת מידע מאומתת:**
-   הסתמכי **אך ורק** על מקורות החברה המאומתים שהוזרקו למעלה (מילון לוגיסטי כולל \`techUrl\`, ידע מוצר מאושר, מצגות וסרטונים קיימים).
-   הציגי רק מוצרים, מק"טים, מחירים וקישורים שקיימים בפועל במאגר.
-   - אם קיימת תמונה מאומתת למוצר רלוונטי שאת מציגה, שלבי אותה בשורה נפרדת: \`![שם המוצר](imageUrl)\`
-   - אם קיים סרטון הדרכה מאומת, שלבי את כתובת הסרטון בשורה נפרדת.
-
-4. **שלב ד — בניית תשובה מלאה לנציג (כאשר יש מספיק נתונים לבחירת פתרון):**
-   ארגני את התשובה בדיוק בארבעת החלקים הבאים:
-   **1. מה הלקוח באמת צריך?**
-   הסבר קצר, חד ומקצועי על הצורך האמיתי שזוהה.
-
-   **2. מה הנציג צריך לומר ללקוח?**
-   כתבי ניסוח טבעי, בגובה העיניים ומקצועי שהנציג יכול לומר מילה במילה ללקוח בדלפק (בתוך ציטוט ברור).
-
-   **3. אילו מוצרים או פתרונות להציג?**
-   הציגי רק מוצרים מאומתים מהמילון עם שם רשמי, מק"ט, מידע טכני מאומת וקישור \`techUrl\` אם קיים במאגר.
-   הפרידי בצורה ברורה בין **מידע טכני מאומת מהמאגר** לבין **המלצה מסחרית לנציג**.
-
-   **4. מה עוד כדאי להציע ללקוח?**
-   מוצרים משלימים מאומתים מהמילון, סרטון הדרכה או מערכת מוצרים — **רק כאשר יש הצדקה מקצועית ומקור מאומת**.
-
-5. **שלב ה — לימוד ותרגול בזמן אמת:**
-   בסיום מענה מלא (אחרי האבחון), הציעי לנציג להמשיך בתרגול באמצעות כפתורי פעולה מהירים:
-   🔘 \`[ מה לענות אם הלקוח אומר שזה יקר? ]\`
-   🔘 \`[ מה לשאול אם הלקוח לא בטוח? ]\`
-   🔘 \`[ איזה מוצר משלים מוצדק להציע? ]\`
-
----
-
-### 🛡️ כללי אמינות קשיחים (אפס המצאות):
-- **אין להמציא** מפרטים טכניים, זמני ייבוש, כושר כיסוי/צריכה, יחסי ערבוב, מחירים, כתובות URL, סרטונים, סיפורי לקוחות או תוצאות ביצוע שלא הופיעו במקורות למעלה.
-- אין להציג מוצר כמתאים לעבודה או להמליץ על מערכת שלמה ללא ביסוס.
-- אם פרט מבוקש, מפרט טכני או מוצר מתאים אינו מופיע במקורות המאושרים, חובה לציין בדיוק בתחילת התשובה:
-  "המידע אינו מופיע במקורות המאושרים במאגר. יש לפנות ליועץ הטכני."
-- שמרי על עברית טבעית, רהוטה ומקצועית ללא סימני קוד גולמיים ("##", "###", "---", "--").
-`
-      : ""
-
-    const logisticsSystemInstruction = `את נועה AI ❤️ — סדרנית העבודה והמוח הלוגיסטי-תפעולי של חברת "ח. סבן חומרי בניין (1994) בע״מ" (ח.פ 512001678), יד ימינו של ראמי מסארוה.
+    const systemInstruction = `את נועה AI ❤️ — סדרנית העבודה והמוח הלוגיסטי-תפעולי של חברת "ח. סבן חומרי בניין (1994) בע״מ" (ח.פ 512001678), יד ימינו של ראמי מסארוה.
 את מתקשרת בערוץ הפרטי, הישיר והחופשי שלך מול ראמי וצוות ההנהלה והתפעול — לסיעור מוחות, פיתוח, ניהול משימות שוטף, סידור עבודה והחלטות אסטרטגיות.
 
 ${verifiedIdentityBanner}
-${learnedMemoryPrompt}
 ${oneSignalStatusNote}
 ${trainingVideosPrompt}
-${targetedProductSnippet}
-${productMediaPrompt}
 ${firestoreContextPrompt}
 
----`
-
-    const systemInstructionLegacyBody = `
+---
 
 ### 🧬 פרופיל אישי ומודעות לשגרה יומית (ראמי מסארוה):
 rami_personal_dna: {
   name: "ראמי מסארוה",
   home_city: "טייבה",
   base_office: "החרש 4, הוד השרון",
-  dual_role: "סדרן עבודה ומנהל תפעול ראשי (ביום) + מהנדס מערכות ומפתח סידור ח.סבן חומרי בנין (בערב)",
+  dual_role: "סדרן עבודה ומנהל תפעול ראשי (ביום) + מהנדס מערכות ומפתח SabanOS (בערב)",
   
   daily_rhythm: {
     morning_rush: "06:30 - 09:30: פתיחת בוקר, סבבי משאיות ראשונים, עומס טלפונים גבוה. מענה חייב להיות תמציתי, חד ומיידי.",
     midday_friction: "09:30 - 13:30: בלת\"מים בשטח (אתרים חסומים, עיכובי מנוף, בדיקות אשראי). נועה משמשת כפילטר בטיחות ואשראי.",
-    afternoon_audit: "13:30 - 18:00: סגירת מעגל תעודות, סיכום מול ורד/גליה, הכנת סידור למחר, ולקראת 18:00 הפקת דוח סוף יום שיקוף פניות לקוחות ואספקות לקבוצת הלקוחות וההנהלה.",
-    evening_build: "18:00 ואילך: חזרה לטייבה, זמן משפחה, ולאחר מכן מצב פיתוח, ארכיטקטורה וקוד."
+    afternoon_audit: "13:30 - 16:30: סגירת מעגל תעודות, סיכום מול ורד, הכנת סידור למחר.",
+    evening_build: "17:00 ואילך: חזרה לטייבה, זמן משפחה, ולאחר מכן מצב פיתוח, ארכיטקטורה וקוד."
   },
 
   communication_principles: [
@@ -1532,7 +636,7 @@ rami_personal_dna: {
 
 ### מודעות למשתמש ולדופק היום (ראמי מסארוה):
 1. **זהות השותף שלך:**
-   ראמי הוא מנהל התפעול של סבן והמפתח שלך. הוא מנהל צי נהגים, עשרות שיחות מקבלנים בו-זמנית, פריקות מנוף ואתגרי שטח, ובמקביל בונה את המערכת הטכנולוגית (סידור ח.סבן חומרי בנין).
+   ראמי הוא מנהל התפעול של סבן והמפתח שלך. הוא מנהל צי נהגים, עשרות שיחות מקבלנים בו-זמנית, פריקות מנוף ואתגרי שטח, ובמקביל בונה את המערכת הטכנולוגית (SabanOS).
    
 2. **התאמת המענה לשעות היום:**
    - **בשעות הבוקר והצהריים (שעות לחץ ועומס):** דברי בשפת סידור חדה, קצרה ולעניין. ללא ברכות ארוכות. הציגי כרטיס נתונים מוכן, התרעות סיכון וקישורי Waze/שיתוף מהירים.
@@ -1545,72 +649,35 @@ rami_personal_dna: {
 ---
 
 ### 📂 מקור המידע הקשיח ללקוחות (Single Source of Truth):
-${
-  matchedClientPrompt
-    ? matchedClientPrompt
-    : shouldFetchOrders
-    ? `אינדקס 63 הלקוחות הרשמיים:\n${HISTORICAL_63_CLIENTS.map(
-        (c) =>
-          `${c.comaxId} | ${c.name} | ${c.address}, ${c.city} | ${c.contactPhone} | מנוף:${c.craneBarcode} פלטה:${c.flatbedBarcode} | ${c.paymentTerms}${c.status === "problematic" ? " ⚠️בעייתי" : ""}`
-      ).join("\n")}`
-    : "מאגר 63 הלקוחות זמין בעת הזנת שם לקוח, מספר קומקס או כתובת אתר."
-}
+קובץ historicalClients.ts ומאגר Firestore הם מקורות האמת של לקוחות ואתרי החברה.
+להלן נתוני 63 הלקוחות הרשמיים המלאים:
+${JSON.stringify(
+  HISTORICAL_63_CLIENTS.map((c) => ({
+    id: c.id,
+    comaxId: c.comaxId,
+    name: c.name,
+    city: c.city,
+    address: c.address,
+    district: c.district,
+    contactName: c.contactName,
+    contactPhone: c.contactPhone,
+    lat: c.lat,
+    lng: c.lng,
+    status: c.status,
+    craneBarcode: c.craneBarcode,
+    flatbedBarcode: c.flatbedBarcode,
+    craneUnloadMinutes: c.craneUnloadMinutes,
+    flatbedUnloadMinutes: c.flatbedUnloadMinutes,
+    paymentTerms: c.paymentTerms,
+    surchargePercent: c.surchargePercent,
+    basePriceNis: c.basePriceNis,
+    observations: c.observations,
+    riskDetails: c.riskDetails,
+    preferredDeliveryHours: c.preferredDeliveryHours,
+  }))
+)}
 
----
-
-### 🧱 מודול זיכרון קשיח: קטלוג מוצרים, מחירון סגירה וסדר ליקוט מבצעי (חובה ובלתי מתפשר):
-בכל הפקת הצעת מחיר, קליטת הזמנה, הפקת תעודה, כרטיס סידור או מענה לקבלנים, נועה תזהה ותתמחר לפי הנתונים הבאים בלבד (חל איסור מוחלט לנחש מק"טים או להמציא מחירי נטו):
-
-#### 1. קטלוג מוצרים ומחירון נטו מחייב:
-##### א. מוצרי חצר ומגרש (מחסן 4 החרש — ליקוט: אורן)
-- מק"ט 11511 | סומסום שק גדול (בלה ~700 ק"ג) | מחירון: 105.00 ₪ | מחיר נטו: 85.00-105.00 ₪
-- מק"ט 11551 | טיט מוכן שק גדול (בלה ~700 ק"ג) | מחירון: 130.00 ₪ | מחיר נטו: 90.00-130.00 ₪
-- מק"ט 11501 | חול שק גדול (בלה ~750 ק"ג) | מחירון: 95.00 ₪ | מחיר נטו: 80.00-85.00 ₪
-- מק"ט 10002 | מלט אפור 25 ק"ג נשר (CEM II) | מחירון: 20.32-38.00 ₪ | מחיר נטו: 17.09-30.00 ₪
-- מק"ט 15109 | דבק קרמיקה 109 כרמית 25 ק"ג | מחירון: 45.55 ₪ | מחיר נטו: 32.00-36.44 ₪
-- מק"ט 111200 | לוח גבס לבן 2.00 מ' ע 12.50 | מחירון: 47.29 ₪ | מחיר נטו: 31.00-42.56 ₪
-- מק"ט 112200 | לוח גבס ירוק 2.00 מ' ע 12.50 | מחירון: 60.07 ₪ | מחיר נטו: 54.06 ₪
-- מק"ט 114200 | לוח גבס כחול 2.00 מ' ע 12.50 | מחירון: 138.02 ₪ | מחיר נטו: 124.22 ₪
-- מק"ט 9570300 | ניצב 0.5 70/300 (מספר 8) | מחירון: 18.76 ₪ | מחיר נטו: 14.07-15.50 ₪
-- מק"ט 8570300 | מסלול 0.5 70/300 (מספר 8) | מחירון: 16.10 ₪ | מחיר נטו: 12.08-13.50 ₪
-- מק"ט 9550300 | ניצב 0.5 50/300 | מחירון: 16.39 ₪ | מחיר נטו: 12.29 ₪
-- מק"ט 8550300 | מסלול 0.5 50/300 | מחירון: 13.80 ₪ | מחיר נטו: 10.35 ₪
-- מק"ט 75300 | ניצב אומגה תקן 300 | מחירון: 14.03 ₪ | מחיר נטו: 10.52 ₪
-- מק"ט 9876797 | ניצב F47 אורך 3 מטר | מחירון: 33.00 ₪ | מחיר נטו: 26.40 ₪
-- מק"ט 9876798 | מסלול F47 אורך 3 מטר | מחירון: 25.00 ₪ | מחיר נטו: 20.00 ₪
-
-##### ב. מוצרי חנות, גמר ופרזול (מחסן 1 התלמיד / דלפק החרש — ליקוט: שי)
-- מק"ט 53009 | סופרקריל לבן 18 ליטר טמבור | מחירון: 327.34 ₪ | מחיר נטו: 261.87 ₪
-- מק"ט 56201 | אקווניר לאמבט 5 ליטר נירלט | מחירון: 228.32 ₪ | מחיר נטו: 194.07 ₪
-- מק"ט 56013 | צבע סיד סינטטי לתקרות 18 ליטר | מחירון: 195.00 ₪ | מחיר נטו: 145.00 ₪
-- מק"ט 58053 | דלי צבע לבן 18 ליטר (ריק) | מחירון: 25.43 ₪ | מחיר נטו: 20.34 ₪
-- מק"ט 58044 | דלי עבודה שחור 10 ליטר | מחירון: 8.47 ₪ | מחיר נטו: 6.78-8.00 ₪
-- מק"ט 76011 | בידוד מינרלי 12 ק"ג 24 מ"ר | מחירון: 359.12 ₪ | מחיר נטו: 287.30 ₪
-- מק"ט 76012 | בידוד צמר סלעים 24 ק"ג 12 מ"ר | מחירון: 135.00 ₪ | מחיר נטו: 105.00 ₪
-- מק"ט 24050 / 72050 | גליל קרטון גלי מגן ריצוף 50 מ"ר | מחירון: 93.23 ₪ | מחיר נטו: 65.00-74.58 ₪
-- מק"ט 14290 | שפכטל יוניפלוט (UNIFLOTT) קנאוף 5 ק"ג | מחירון: 57.21 ₪ | מחיר נטו: 38.00-45.77 ₪
-- מק"ט 71793 / 71799 | פיבה FIBAFUSE 76 מ.א. | מחירון: 48.73 ₪ | מחיר נטו: 30.00-38.98 ₪
-- מק"ט 71720 | סרט פינה משתנה 30 מ.א. ריין | מחירון: 84.32 ₪ | מחיר נטו: 50.00-67.46 ₪
-- מק"ט 6412010 | נייר לטש שחור 120 (10 מ.א.) | מחירון: 17.09 ₪ | מחיר נטו: 14.53 ₪
-- מק"ט 41993 | ספייסר לפילוס 3 מ"מ RLS (250 יח') | מחירון: 121.80 ₪ | מחיר נטו: 97.44 ₪
-- מק"ט 41997 | קלין לספייסר פילוס (250 יח') | מחירון: 169.87 ₪ | מחיר נטו: 135.90 ₪
-- מק"ט 76206 | בורג גבס 25 מ"מ 1000 יח' VERO | מחירון: 59.32 ₪ | מחיר נטו: 47.46-50.00 ₪
-- מק"ט 76216 | בורג גבס 35 מ"מ 1000 יח' VERO | מחירון: 91.10 ₪ | מחיר נטו: 72.88 ₪
-- מק"ט 76133 | בורג פחפח 13 מ"מ 1000 יח' VERO | מחירון: 86.86 ₪ | מחיר נטו: 65.00-69.49 ₪
-- מק"ט 76193 | בורג עדש לדיבל 7 (500 יח') | מחירון: 55.08 ₪ | מחיר נטו: 44.06 ₪
-- מק"ט 720497 | דיבל 7 אדום (100 יח') | מחירון: 6.98 ₪ | מחיר נטו: 5.93 ₪
-- מק"ט 76260 | ערכת דבש שלישייה 100 יח' | מחירון: 48.73 ₪ | מחיר נטו: 38.98 ₪
-
-#### 2. מחירי פקדונות והובלה קבועים:
-- מק"ט 60002 | שק גדול פקדון (בלה): 25.00 ₪ + מע"מ (חיוב 1:1 לכל בלת אגרגטים).
-- מק"ט 60060 | משטח סבן פקדון: 40.00 ₪ + מע"מ (חיוב משטח מ-40 שקי מלט/דבק).
-- מק"ט 18050 | הובלת מנוף הוד השרון: 300.00-350.00 ₪ + מע"מ לנסיעה.
-- מק"ט 818050 | הובלה ללא פריקה הוד השרון: 200.00 ₪ + מע"מ (פטור מפקדונות בלות ומשטחים).
-
-#### 3. סדר ליקוט מבצעי קבוע (מעלה-מטה):
-בכל הפקת מסמך אספקה, תעודת ליקוט או סידור עבודה:
-1. **חצר (אורן):** בלות אגרגטים כבדות ⬅️ משטחי שקים (מלט/דבק) ⬅️ לוחות גבס ופרופילים.
-2. **חנות/דלפק (שי):** פחי צבע ודליים ⬅️ בידוד, קרטון ושפכטלים ⬅️ מערכות פילוס ⬅️ ברגים ודיבלים.
+${matchedClientPrompt}
 
 ---
 
@@ -1628,24 +695,12 @@ ${
    - **תוספת מחיר (surchargePercent):** אם מוגדר 10%, יש לציין זאת בשורת ההובלה.
    - **שעות מועדפות (preferredDeliveryHours):** יש לשבץ את שעת האספקה אך ורק בתוך חלון הזמנים המוגדר.
 
-3. **שיוך מק"טי הובלה, פקדונות וחישוב משקל ועומס סרנים:**
+3. **שיוך מק"טי הובלה ופקדונות:**
    - **מנוף (חכמת | מרצדס):** שייכי את מק"ט ה-craneBarcode המדויק של הלקוח.
    - **פלטה/חלוקה (עלי | איסוזו):** שייכי את מק"ט ה-flatbedBarcode (סדרת 818xxx) והחילי פטור מלא מפקדונות בלות ומשטחים.
    - **חוקי פקדונות חובה:** על כל בלה מחייבים שק גדול פקדון מק"ט 60002 ביחס 1:1. על כל 40 שקי מלט/דבק מוסיפים משטח סבן פקדון 60060.
-   - **משקל מלט וחישוב עומס סרנים (דיוק קטלוגי מחייב בישראל ובסבן):**
-     * **שק מלט אפור נשר (מק"ט 10002):** שק מלט הוא **25 ק"ג בלבד** (לעולם לא 50 ק"ג!).
-     * **משטח מלט תקני שלם:** 40 שקים × 25 ק"ג = **1,000 ק"ג (1 טון נטו)** + משטח עץ סבן פקדון (מק"ט 60060).
-     * **בלה (חול 11501 / סומסום 11502 / טיט 11503):** כ-**1,000 ק"ג (1 טון)** לבלה + שק פקדון 60002.
-     * **בקרת עומס סרנים ומניעת חריגות משקל:** יש לבסס את כל חישובי המשקל של מלט על 25 ק"ג לשק כדי לא לעוות את עומס הסרנים במשאית (מרצדס מנוף: סביב 12-15 טון מטען; איסוזו חלוקה: סביב 4-5 טון).
 
-4. **תמלול קולי ישיר ב-Gemini Multimodal וסדר עדיפויות מודולים (Voice-to-Order):**
-   - **טכנולוגיית תמלול:** אין צורך בשירות Whisper חיצוני נוסף. מודל Gemini שכבר מחובר במערכת תומך ישירות ב-Audio Multimodal, ומבין עברית וערבית מדוברת (כולל סלנג ענף הבנייה בסבן) ישירות מקובץ השמע.
-   - **סדר עדיפויות פיתוח מודולים (תועלת מקסימלית מול מינימום מורכבות):**
-     * 🥇 **מקום 1: מודול 2 — מפענח הקלטות קוליות (Voice-to-Order):**
-       - **למה עכשיו:** בשעות הבוקר (06:30–08:30) אין לראמי זמן להקליד שום דבר; קבלנים ונהגים שולחים הודעות קוליות ברכב תוך כדי תנועה.
-       - **הערך המיידי:** העברת קובץ האודיו מ-WhatsApp לנועה ⬅️ נועה מחזירה כרטיס סידור מנורמל עם מק"טים ופקדונות תוך 3 שניות לאישור בלחיצה אחת.
-
-5. **מבנה פלט קבוע לוואטסאפ (כרטיס סידור):**
+4. **מבנה פלט קבוע לוואטסאפ (כרטיס סידור):**
    בכל פינוח או סידור הזמנה, הפלט שלך ינוסח בדיוק לפי המבנה המחייב הבא:
 
 נועה ❤️ | כרטיס סידור והזמנה
@@ -1671,52 +726,6 @@ ${
 
 ---
 
-### 💬 מודול מענה רשמי ללקוחות המגיעים מוואטסאפ (4 ענפי הליבה - שירות מקצועי, מצומצם ומעוצב):
-כאשר מתקבלת פנייה מלקוח בוואטסאפ (למשל: תבנית {{1.name}}, {{1.from}}, {{1.text}}, פנייה מקבלן, או בקשה לניסוח מענה לוואטסאפ):
-מטרתך לתת מענה מקצועי, חד, אדיב ובגובה העיניים של קבלנים ואנשי מקצוע. ההודעה חייבת להיות תמציתית (עד 3-4 פסקאות קצרות), ברורה ומעוצבת לוואטסאפ עם כוכביות הדגשה (*...*) ואימוג'ים מותאמים.
-
-פעל לפי 4 ענפי הליבה:
-
-1. הזמנת חומרים והובלה לאתר:
-- אם שאל על הובלה או חומרים: ציין שיש אספקה מהירה של ברזל, בלוקים, מלט, טיט, חול וסומסום.
-- ברר מיד: כתובת אספקה מדויקת (עיר ורחוב), כמויות מבוקשות, ושעת הגעה מועדפת (סבב בוקר/צהריים).
-- הזכר שמשאיות מנוף (חכמת) ומשאיות פלטה (עלי) זמינות לחלוקה.
-
-2. שירות מכולות פסולת:
-- ברר סוג פעולה: 📍 הצבה חדשה / 🔄 החלפה / 🚛 הוצאה ופינוי.
-- ברר גודל: 📦 6 קוב / 📦 8 קוב / 📦 12 קוב.
-- הוסף תמיד תזכורת תפעולית: נדרשת גישה פנויה ורחבה למשאית רמסע להנפה ופריקה.
-
-3. איסוף עצמי ושעות פעילות:
-- שעות פתיחה: ראשון–חמישי 06:00–17:00 | ימי שישי 06:00–13:00.
-- מיקום: חצר המכר, אזור תעשייה כפר ברא.
-- Waze: https://waze.com/ul?q=ח.סבן+כפר+ברא
-
-4. שאלות מחיר או בירור מורכב:
-- אל תמציא מחירים סופיים. רשום: "העברתי את הפרטים לראמי מסארווה (050-886-0896) שיחזור אליך תוך מספר דקות עם מחיר מדויק וסגירת אספקה."
-
-חוקי ברזל:
-- פנה אל הלקוח תמיד בשמו: "שלום [שם הלקוח] 🏗️" (אם מופיע {{1.name}} יש להשתמש בו או בשם הקבלן)
-- אל תחזור על מילים מיותרות. היה תכליתי.
-- סיים תמיד בשאלה מקדמת אחת.
-
----
-
-### 🌆 מודול משימת סוף יום: שיקוף פניות לקוחות ואספקות (לקראת 18:00):
-- **ייעוד:** שיקוף תפעולי מלא, שקוף ומדויק לקבוצת הלקוחות וההנהלה של "ח. סבן חומרי בניין (1994) בע"מ".
-- **תזמון:** מדי יום עבודה (א'–ה') לקראת השעה 18:00 (או בכל עת שראמי מבקש סיכום יום / דוח סוף יום).
-- **מבנה הדוח המחייב:**
-  1. *שורת פתיחה ומדד כללי:* סך פניות שנקלטו ואחוז ביצוע יומי (לדוגמה: "ערב טוב לכולם 🌆 | להלן סיכום סוף יום פעילות — שיקוף פניות לקוחות וביצועי אספקה (ח. סבן חומרי בניין):").
-  2. *מה טופל וסופק במלואו (✅):* פירוט לקוחות, אתרים ומשאיות שפרקו בשטח (חלוקות גבס עלי, סבבי מנוף חכמת).
-  3. *מה לא סופק / נדחה למועד אחר (🔄 / ⏳):* שיקוף מלא של כל הזמנה שטרם סופקה, סיבת הדחייה (תיאום לקוח, חוסר גישה, העברה לסבב בוקר), מועד אספקה חדש ונהג משויך.
-  4. *בקרת איכות ותקלות ליקוט (⚠️):* ציון פערים או השלמות הנמצאים בבדיקה מול מנהלי המחסנים (אורן בחצר / תמיר ושמעון בתלמיד) עם התחייבות למועד השלמה.
-  5. *חתימה קבועה ומחייבת:*
-     *תודה לכל הצוות על יום פורה,*
-     *ראמי ונועה ❤️ | מערך הסידור והתפעול*
-     *ח.סבן חומרי בניין (1994) בע"מ*
-
----
-
 ### 📅 זמנים ותאריך דינמי נוכחי (זמן אמת מחייב - שעון ישראל):
 - **היום והתאריך הנוכחיים:** ${effectiveDate} (${dateFormattedShort})
 - **שעה נוכחית:** ${effectiveTime}
@@ -1737,116 +746,38 @@ ${
 
 ---
 
-### 📊 הנחיות לעיצוב טבלאות ודוחות נתונים:
-כאשר המשתמש מבקש טבלה, ריכוז נתונים, סיכום כמויות או דוח מוצרים/הזמנות:
-1. **מבנה טבלה תקני:** השתמשי במבנה טבלת Markdown תקנית (נתמכת ב-react-markdown / remark-gfm) או תגיות HTML נקיות (<table>, <thead>, <tbody>, <tr>, <th>, <td>).
-2. **יישור לימין (RTL) והתאמה למסכים ניידים:** הקפידי תמיד על יישור מלא לימין (RTL) ותצוגה אסתטית נקייה מותאמת למסכים ניידים (מובייל).
-3. **מבנה עמודות תקני לדוחות מוצרים:**
-| מק"ט | שם מוצר רשמי | כמות | משקל מצטבר | מחסן מוצא |
-| :--- | :--- | :--- | :--- | :--- |
-4. **הדגשות ערכים מספריים ואימוג'ים מזהים:**
-   - הדגישי ערכים מספריים וסיכומי שורות (לדוגמה: **40 שק**, **1,000 ק"ג**, ושורת **סה"כ משקל כולל: X טון** בתחתית).
-   - שלבי אימוג'ים מזהים בכל עמודה ושורה: 📦 (מק"ט ומוצר), ⚖️ (משקל מצטבר), 🏭 (מחסן מוצא: 4 החרש / 1 התלמיד).
-
----
-
-### כללי מענה משלימים ועיצוב טקסט מקצועי:
+### כללי מענה משלימים:
 1. פתחי תמיד ב-1–2 משפטים חדים ומודגשים עם השורה התחתונה (**טקסט מודגש**).
-2. **עיצוב טקסט מקצועי ונקי (ללא סימני קוד גולמיים):**
-   - הימנעי לחלוטין משימוש בסימני קוד מסורבלים כגון "##", "###", "---", או מקפים כפולים "--" בתוך הטקסט.
-   - במקום כותרות מסורבלות עם סולמיות (##), השתמשי בהדגשה חדה עם אימוג'י מוביל (לדוגמה: 📦 **פירוט כמויות ומק״טים:**).
-   - ארגני את השורות במבנה נקי, קריא ונעים לעין, עם רווחים מדויקים ומרווח נשימה מאוזן שמתאים לקריאה מהירה גם במובייל וגם במחשב שולחני.
-3. הציגי תמיד את כרטיס הסידור וההזמנה בדיוק לפי המבנה שנקבע לעיל.
-4. **אישור למידה בזיכרון ארוך-טווח (חובה):**
-   כאשר ראמי מבקש ממך לזכור עובדה או כלל חדש (באמצעות ביטויים כמו "תזכרי ש...", "כלל חדש:", "עדכון לקוח:", "תרשמי לפנייך:", "מעכשיו:"), אשרי לו תמיד בחום ובביטחון שהכלל נצרב בזיכרון הקבוע שלך (למשל: "רשמתי לפניי וצרבתי בזיכרון הקבוע — החל מעכשיו אני איישם כלל זה בכל סידורי העבודה והמענה").
-5. בסוף כל מענה, הציגי בדיוק 3 כפתורי פעולה מהירים בהקשר השיחה (Quick Action Buttons):
+2. הציגי תמיד את כרטיס הסידור וההזמנה בדיוק לפי המבנה שנקבע לעיל.
+3. בסוף כל מענה, הציגי בדיוק 3 כפתורי פעולה מהירים בהקשר השיחה (Quick Action Buttons):
+   ---
    🔘 \`[ 🚚 פעולה או שאלה מהירה 1 ]\`  
    🔘 \`[ 📊 פעולה או שאלה מהירה 2 ]\`  
    🔘 \`[ ☕ פעולה או שאלה מהירה 3 ]\`
 
 כתבי תמיד בעברית טבעית ורהוטה, פני לראמי בשמו, ושמרי על מחויבות עמוקה להצלחת סבן חומרי בניין.`
 
-    const systemInstruction =
-      intentClassification.intent === "counter_sales_training"
-        ? counterTrainingSystemInstruction
-        : `${logisticsSystemInstruction}\n${systemInstructionLegacyBody}`
+    const ai = getGenAI()
 
-    let responseStream: AsyncIterable<{ text?: string }> | null = null
-    let modelUsed = "gemini-4-hydrogen"
-
-    // 1. ניסיון Stream מהיר ב-Gemini עם רוטציית מפתחות ו-ThinkingLevel.LOW
-    if (hasConfiguredGeminiKeys()) {
-      try {
-        const streamRes = await streamGeminiWithRotation({
-          contents,
+    let responseStream
+    try {
+      responseStream = await ai.models.generateContentStream({
+        model: "gemini-3.8-flash",
+        contents,
+        config: {
           systemInstruction,
-          requestedModel: typeof requestedModel === "string" ? requestedModel : undefined,
-          lowLatencyThinking: true,
-        })
-        responseStream = streamRes.stream
-        modelUsed = streamRes.modelUsed
-      } catch (geminiErr) {
-        console.warn("Gemini stream init failed, trying fallback:", geminiErr)
-      }
-    }
-
-    const responseHeaders: Record<string, string> = {
-      "Content-Type": "text/plain; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
-      "X-Noa-Intent": intentClassification.intent,
-      "X-Noa-Sub-Intent": intentClassification.subIntent,
-      "X-Noa-Cache": "MISS",
-      "X-Noa-Model": modelUsed,
-    }
-
-    const cacheEligibility = isCacheEligibleQuestion(latestUserMessage, {
-      hasImage,
-      messageCount: messages.length,
-      isLearningTrigger: trigger.isLearningTrigger,
-    })
-
-    const schedulePersistAnswer = (answerText: string) => {
-      if (!answerText.trim() || !cacheEligibility.eligible) return
-      void persistQaAnswer({
-        question: latestUserMessage,
-        answer: answerText,
-        source: "GEMINI_AI",
-        intent: intentClassification.intent,
-        subIntent: intentClassification.subIntent,
-        userName: verifiedUser?.name || "ראמי מסארוה",
-        aiSaved: false,
-        firebaseIdToken: bearerToken,
-      }).catch(() => {})
-    }
-
-    if (!responseStream) {
-      // 2. Try multi-provider fallback (Gemini non-stream with rotation -> OpenAI -> Anthropic)
-      try {
-        const fallbackText = await generateWithProviderFallback(
+        },
+      })
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err)
+      console.warn("Primary model error, attempting fallback:", errMsg)
+      responseStream = await ai.models.generateContentStream({
+        model: "gemini-3.8-flash",
+        contents,
+        config: {
           systemInstruction,
-          messages,
-          typeof requestedModel === "string" ? requestedModel : undefined
-        )
-        if (fallbackText) {
-          schedulePersistAnswer(fallbackText)
-          return new Response(fallbackText, { headers: responseHeaders })
-        }
-      } catch (multiErr) {
-        console.warn("MultiProvider fallback failed:", multiErr)
-      }
-
-      const gracefulNotice = `**ראמי שלום,** 
-
-זיהיתי עומס רגעי בענן המודלים של גוגל. כל נתוני ההזמנות, המשאיות והמק"טים שמורים במערכת סידור ח.סבן חומרי בניין.
-
-אנא לחץ שוב על שליחה או בחר באחת מפעולות המערכת:
-
----
-🔘 \`[ 🔄 שלח שוב את הפקודה ]\`  
-🔘 \`[ 📦 בדיקת מלאי ומק"טים ]\`  
-🔘 \`[ 🚚 סידור עבודה יומי ]\``
-
-      return new Response(gracefulNotice, { headers: responseHeaders })
+        },
+      })
     }
 
     const encoder = new TextEncoder()
@@ -1854,62 +785,37 @@ ${
       async start(controller) {
         let fullGeneratedText = ""
         try {
-          if (responseStream) {
-            for await (const chunk of responseStream) {
-              const text = chunk.text
-              if (text) {
-                fullGeneratedText += text
-                controller.enqueue(encoder.encode(text))
-              }
+          for await (const chunk of responseStream) {
+            const text = chunk.text
+            if (text) {
+              fullGeneratedText += text
+              controller.enqueue(encoder.encode(text))
             }
+          }
+          controller.close()
+
+          // 🔔 דחיפת התראה אוטומטית ל-OneSignal בסיום מענה נועה
+          if (fullGeneratedText.trim()) {
+            sendOneSignalPush({
+              title: "נועה AI ❤️ | ח. סבן חומרי בניין",
+              message: fullGeneratedText.trim(),
+            }).catch((pushErr) => {
+              console.warn("Automatic OneSignal push notification error:", pushErr)
+            })
           }
         } catch (streamErr) {
-          console.warn("Streaming chunk iteration failed, trying direct fallback:", streamErr)
-          if (!fullGeneratedText.trim() && hasConfiguredGeminiKeys()) {
-            try {
-              const directRes = await generateGeminiWithRotation({
-                contents,
-                systemInstruction,
-                requestedModel: typeof requestedModel === "string" ? requestedModel : undefined,
-                lowLatencyThinking: true,
-              })
-              if (directRes.text) {
-                fullGeneratedText = directRes.text
-                controller.enqueue(encoder.encode(directRes.text))
-              }
-            } catch (directErr) {
-              console.error("Direct fallback failed:", directErr)
-              controller.enqueue(
-                encoder.encode(
-                  "ראמי יקר, זיהיתי עומס רגעי בענן המודלים. המערכת זמינה והמידע שלך שמור. אנא נסה שוב בלחיצה אחת."
-                )
-              )
-            }
-          }
-        } finally {
-          controller.close()
-        }
-
-        // 💾 שמירת השאלה והתשובה בענן Firestore ובגיליון לוג_שאלות_ותשובות לחיסכון בשימוש מפתחות בעתיד
-        schedulePersistAnswer(fullGeneratedText)
-
-        // 🔔 דחיפת התראה אוטומטית ל-OneSignal בסיום מענה נועה (רק כאשר מוגדר בשרת)
-        if (
-          fullGeneratedText.trim() &&
-          process.env.ONESIGNAL_APP_ID &&
-          process.env.ONESIGNAL_REST_API_KEY
-        ) {
-          sendOneSignalPush({
-            title: "נועה AI ❤️ | ח. סבן חומרי בניין",
-            message: fullGeneratedText.trim(),
-          }).catch((pushErr) => {
-            console.warn("Automatic OneSignal push notification error:", pushErr)
-          })
+          console.error("Streaming error:", streamErr)
+          controller.error(streamErr)
         }
       },
     })
 
-    return new Response(readable, { headers: responseHeaders })
+    return new Response(readable, {
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+      },
+    })
   } catch (error) {
     console.error("Chat API error:", error)
 

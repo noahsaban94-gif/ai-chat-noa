@@ -2,17 +2,15 @@ import type { MetadataRoute } from "next"
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    id: "/chat",
-    name: "נועה — מדריכת הדלפק החכמה | ח. סבן",
+    id: "/",
+    name: "נועה AI ❤️ | ח. סבן חומרי בניין",
     short_name: "נועה AI",
-    description: "העוזרת האישית ומדריכת הדלפק החכמה של ח. סבן חומרי בניין (1994) בע״מ",
-    start_url: "/chat",
+    description: "העוזרת האישית והמוח הלוגיסטי-תפעולי של ראמי מסארוה בחברת ח. סבן חומרי בניין (1994) בע״מ",
+    start_url: "/",
     scope: "/",
-    dir: "rtl",
-    lang: "he",
     display: "standalone",
     background_color: "#fafaf9",
-    theme_color: "#ffffff",
+    theme_color: "#2563eb",
     orientation: "portrait-primary",
     icons: [
       {

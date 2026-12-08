@@ -14,11 +14,9 @@ import {
   type Unsubscribe,
 } from "firebase/firestore"
 import { db } from "./firebase-auth"
-import type { CounterKnowledgeBundle } from "./types/counter-coaching"
 
 export type DeviceType = "pc" | "samsung_mobile" | "whatsapp"
 export type MessageRole = "user" | "model"
-export type MessageStatus = "sending" | "sent" | "delivered" | "read"
 
 /**
  * מודל מסמך שיחה ראשי (קולקציית conversations)
@@ -45,9 +43,6 @@ export interface MessageDocument {
   device: DeviceType
   isNormalizedOrder: boolean
   orderData?: Record<string, unknown>
-  status?: MessageStatus
-  deliveredAt?: Timestamp | ReturnType<typeof serverTimestamp> | string | null
-  readAt?: Timestamp | ReturnType<typeof serverTimestamp> | string | null
 }
 
 /**
@@ -100,57 +95,45 @@ export async function saveMessage(
   device: DeviceType = "pc",
   isNormalizedOrder: boolean = false,
   orderData?: Record<string, unknown>,
-  userMeta?: { userId?: string; userName?: string; userRole?: string },
-  status: MessageStatus = "read",
-  deliveredAt?: any,
-  readAt?: any
+  userMeta?: { userId?: string; userName?: string; userRole?: string }
 ): Promise<string> {
-  const fallbackId = `msg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`
   if (!db) {
-    return fallbackId
+    throw new Error("Firestore client is not initialized")
   }
 
-  try {
-    const conversationRef = doc(db, "conversations", sessionId)
-    const messagesCollectionRef = collection(conversationRef, "messages")
+  const conversationRef = doc(db, "conversations", sessionId)
+  const messagesCollectionRef = collection(conversationRef, "messages")
 
-    const nowTimestamp = serverTimestamp()
+  const nowTimestamp = serverTimestamp()
 
-    // 1. שמירת ההודעה בתת-הקולקציה messages
-    const messageData: Omit<MessageDocument, "id"> = {
-      role,
-      text,
-      timestamp: nowTimestamp,
-      device,
-      isNormalizedOrder,
-      status,
-      deliveredAt: deliveredAt || nowTimestamp,
-      readAt: readAt || (status === "read" ? nowTimestamp : null),
-      ...(orderData ? { orderData } : {}),
-    }
-
-    const newDocRef = await addDoc(messagesCollectionRef, messageData)
-
-    // 2. עדכון מסמך האב של השיחה (או יצירתו עם ערכי ברירת מחדל אם אינו קיים)
-    await setDoc(
-      conversationRef,
-      {
-        userId: userMeta?.userId || sessionId.replace(/^user_/, "").replace(/_active$/, ""),
-        userName: userMeta?.userName || "ראמי מסארוה",
-        userRole: userMeta?.userRole || "מנהל תפעול וסדרן ראשי",
-        updatedAt: nowTimestamp,
-        activeDevice: device,
-        messageCount: increment(1),
-        summaryContext: "",
-      },
-      { merge: true }
-    ).catch(() => {})
-
-    return newDocRef.id
-  } catch (err) {
-    console.warn("Could not persist message to Firestore (persisting locally):", err)
-    return fallbackId
+  // 1. שמירת ההודעה בתת-הקולקציה messages
+  const messageData: Omit<MessageDocument, "id"> = {
+    role,
+    text,
+    timestamp: nowTimestamp,
+    device,
+    isNormalizedOrder,
+    ...(orderData ? { orderData } : {}),
   }
+
+  const newDocRef = await addDoc(messagesCollectionRef, messageData)
+
+  // 2. עדכון מסמך האב של השיחה (או יצירתו עם ערכי ברירת מחדל אם אינו קיים)
+  await setDoc(
+    conversationRef,
+    {
+      userId: userMeta?.userId || sessionId.replace(/^user_/, "").replace(/_active$/, ""),
+      userName: userMeta?.userName || "ראמי מסארוה",
+      userRole: userMeta?.userRole || "מנהל תפעול וסדרן ראשי",
+      updatedAt: nowTimestamp,
+      activeDevice: device,
+      messageCount: increment(1),
+      summaryContext: "",
+    },
+    { merge: true }
+  )
+
+  return newDocRef.id
 }
 
 /**
@@ -165,35 +148,31 @@ export async function getRecentContext(
   limitCount: number = 15
 ): Promise<MessageDocument[]> {
   if (!db) {
-    return []
+    throw new Error("Firestore client is not initialized")
   }
 
-  try {
-    const messagesRef = collection(db, "conversations", sessionId, "messages")
-    const q = query(messagesRef, orderBy("timestamp", "desc"), firestoreLimit(limitCount))
+  const messagesRef = collection(db, "conversations", sessionId, "messages")
+  // שולפים N הודעות אחרונות לפי חותמת זמן יורדת
+  const q = query(messagesRef, orderBy("timestamp", "desc"), firestoreLimit(limitCount))
 
-    const querySnapshot = await getDocs(q)
-    const messages: MessageDocument[] = []
+  const querySnapshot = await getDocs(q)
+  const messages: MessageDocument[] = []
 
-    querySnapshot.forEach((docSnap) => {
-      const data = docSnap.data() as Omit<MessageDocument, "id">
-      messages.push({
-        id: docSnap.id,
-        role: data.role,
-        text: data.text,
-        timestamp: data.timestamp,
-        device: data.device,
-        isNormalizedOrder: Boolean(data.isNormalizedOrder),
-        orderData: data.orderData,
-      })
+  querySnapshot.forEach((docSnap) => {
+    const data = docSnap.data() as Omit<MessageDocument, "id">
+    messages.push({
+      id: docSnap.id,
+      role: data.role,
+      text: data.text,
+      timestamp: data.timestamp,
+      device: data.device,
+      isNormalizedOrder: Boolean(data.isNormalizedOrder),
+      orderData: data.orderData,
     })
+  })
 
-    // הופכים את המערך כדי לקבל סדר כרונולוגי עולה (מהישן לחדש) עבור המודל
-    return messages.reverse()
-  } catch (err) {
-    console.warn("Could not retrieve conversation context from Firestore:", err)
-    return []
-  }
+  // הופכים את המערך כדי לקבל סדר כרונולוגי עולה (מהישן לחדש) עבור המודל
+  return messages.reverse()
 }
 
 /**
@@ -236,51 +215,40 @@ export function formatForGemini(messages: MessageDocument[]): GeminiContent[] {
 export function listenToConversation(
   sessionId: string,
   callback: (messages: MessageDocument[]) => void,
-  limitCount: number = 50,
-  onError?: (error: Error) => void
+  limitCount: number = 50
 ): Unsubscribe {
   if (!db) {
+    console.warn("Firestore client is not initialized for real-time listener")
     return () => {}
   }
 
-  try {
-    const messagesRef = collection(db, "conversations", sessionId, "messages")
-    const q = query(messagesRef, orderBy("timestamp", "desc"), firestoreLimit(limitCount))
+  const messagesRef = collection(db, "conversations", sessionId, "messages")
+  const q = query(messagesRef, orderBy("timestamp", "desc"), firestoreLimit(limitCount))
 
-    return onSnapshot(
-      q,
-      (snapshot) => {
-        const msgs: MessageDocument[] = []
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as Omit<MessageDocument, "id">
-          msgs.push({
-            id: docSnap.id,
-            role: data.role,
-            text: data.text,
-            timestamp: data.timestamp,
-            device: data.device,
-            isNormalizedOrder: Boolean(data.isNormalizedOrder),
-            orderData: data.orderData,
-            status: data.status || "read",
-            deliveredAt: data.deliveredAt,
-            readAt: data.readAt,
-          })
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const msgs: MessageDocument[] = []
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data() as Omit<MessageDocument, "id">
+        msgs.push({
+          id: docSnap.id,
+          role: data.role,
+          text: data.text,
+          timestamp: data.timestamp,
+          device: data.device,
+          isNormalizedOrder: Boolean(data.isNormalizedOrder),
+          orderData: data.orderData,
         })
+      })
 
-        // סדר כרונולוגי עולה לתצוגה חלקה בממשק
-        callback(msgs.reverse())
-      },
-      (error) => {
-        console.warn(`Firestore real-time listener unavailable (${sessionId}):`, error.message)
-        if (onError) onError(error)
-      }
-    )
-  } catch (err: unknown) {
-    const errorObj = err instanceof Error ? err : new Error(String(err))
-    console.warn(`Failed to initialize Firestore listener for ${sessionId}:`, errorObj.message)
-    if (onError) onError(errorObj)
-    return () => {}
-  }
+      // סדר כרונולוגי עולה לתצוגה חלקה בממשק
+      callback(msgs.reverse())
+    },
+    (error) => {
+      console.error(`Error listening to conversation ${sessionId}:`, error)
+    }
+  )
 }
 
 export const ACTIVE_SESSION_ID = "user_0508860896_active"
@@ -295,10 +263,6 @@ export function messageDocumentToUIMessage(doc: MessageDocument): {
   createdAt: Date
   device?: DeviceType
   isNormalizedOrder?: boolean
-  status?: MessageStatus
-  deliveredAt?: Date | string
-  readAt?: Date | string
-  counterData?: CounterKnowledgeBundle
 } {
   let createdDate = new Date()
   if (doc.timestamp) {
@@ -309,19 +273,6 @@ export function messageDocumentToUIMessage(doc: MessageDocument): {
     }
   }
 
-  const parseTimestamp = (val: any): Date | string | undefined => {
-    if (!val) return undefined
-    if (typeof val?.toDate === "function") return val.toDate()
-    if (val instanceof Date) return val
-    if (typeof val === "string") return val
-    return undefined
-  }
-
-  const counterData =
-    doc.orderData && typeof doc.orderData === "object" && "counterData" in doc.orderData
-      ? (doc.orderData.counterData as CounterKnowledgeBundle | undefined)
-      : undefined
-
   return {
     id: doc.id || `msg_${Math.random().toString(36).substring(2, 9)}`,
     role: doc.role === "model" ? "assistant" : "user",
@@ -329,10 +280,6 @@ export function messageDocumentToUIMessage(doc: MessageDocument): {
     createdAt: createdDate,
     device: doc.device,
     isNormalizedOrder: doc.isNormalizedOrder,
-    status: doc.status || "read",
-    deliveredAt: parseTimestamp(doc.deliveredAt),
-    readAt: parseTimestamp(doc.readAt),
-    ...(counterData ? { counterData } : {}),
   }
 }
 

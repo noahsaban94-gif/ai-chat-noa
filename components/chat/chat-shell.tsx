@@ -1,30 +1,17 @@
 "use client"
 
 import { useState, useEffect, useCallback, useRef } from "react"
-import Link from "next/link"
-import { RotateCcw, Trash2, Sparkles, ShieldAlert, CheckCircle2, Volume2, VolumeX, Boxes, MessageSquare, MoreVertical, GitBranch, ShieldCheck, Headset, MonitorSmartphone } from "lucide-react"
+import { RotateCcw, Trash2, Sparkles, Database, ShieldCheck, ShieldAlert, Lock, CheckCircle2, Volume2, VolumeX } from "lucide-react"
 import { MessageList } from "./message-list"
 import { Composer, type AIModel } from "./composer"
 import { Button } from "@/components/ui/button"
-import { VideoBackground, VideoBackgroundSettingsButton } from "./video-background"
+import { VideoBackground } from "./video-background"
 import { PWAInstallButton } from "@/components/pwa/pwa-install-button"
 import { OfflineIndicator } from "@/components/pwa/offline-indicator"
 import { DeviceAuthModal } from "./device-auth-modal"
 import { DevicePairingModal } from "./device-pairing-modal"
-import { VisualBranchBuilder } from "@/components/branch-builder/VisualBranchBuilder"
-import { WhatsAppReplySimulator } from "@/components/branch-builder/WhatsAppReplySimulator"
-import { ProductInventoryModal } from "./product-inventory-modal"
-import { KioskStaffInboxModal, listenToActiveKioskSessions } from "@/components/kiosk/kiosk-staff-inbox-modal"
-import type { KioskLiveSessionSummary } from "@/lib/kiosk-live-chat"
 import { useSpeech } from "@/hooks/use-speech"
 import { cn } from "@/lib/utils"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
 import {
   getOrCreateDeviceId,
   getCurrentDeviceSession,
@@ -38,8 +25,6 @@ import {
   ACTIVE_SESSION_ID,
   messageDocumentToUIMessage,
 } from "@/lib/conversation-memory"
-import { onAuthStateChanged } from "firebase/auth"
-import { auth, getAuthHeaders, googleSignIn } from "@/lib/firebase-auth"
 import { seedFirestoreConversations } from "@/lib/seed-conversations"
 import {
   AlertDialog,
@@ -51,9 +36,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { extractSkuFromText } from "@/lib/product-data-service"
-import type { MessageStatus } from "./read-receipt-indicator"
-import type { CounterKnowledgeBundle } from "@/lib/types/counter-coaching"
 
 // Data model for messages
 export interface Message {
@@ -64,11 +46,6 @@ export interface Message {
   imageData?: string
   device?: "pc" | "samsung_mobile" | "whatsapp"
   isNormalizedOrder?: boolean
-  isIncomingWhatsApp?: boolean
-  status?: MessageStatus
-  deliveredAt?: Date | string
-  readAt?: Date | string
-  counterData?: CounterKnowledgeBundle
 }
 
 // localStorage key for persisting messages
@@ -95,11 +72,6 @@ export function ChatShell() {
   const [selectedModel, setSelectedModel] = useState<AIModel>("google/gemini-2.0-flash-001")
   const [isLoaded, setIsLoaded] = useState(false)
   const [isClearConfirmOpen, setIsClearConfirmOpen] = useState(false)
-  const [activeView, setActiveView] = useState<"chat" | "branch_builder">("chat")
-  const [isWhatsAppSimulatorOpen, setIsWhatsAppSimulatorOpen] = useState(false)
-  const [isInventoryOpen, setIsInventoryOpen] = useState(false)
-  const [isKioskInboxOpen, setIsKioskInboxOpen] = useState(false)
-  const [kioskSessions, setKioskSessions] = useState<KioskLiveSessionSummary[]>([])
 
   // 🔒 Device Binding & Hardware Session State
   const [currentSession, setCurrentSession] = useState<DeviceSession | null>(null)
@@ -122,10 +94,6 @@ export function ChatShell() {
     stop: stopSpeech,
     toggleAutoSpeak,
   } = useSpeech()
-
-  // Real-time SKU lookup visual feedback state
-  const [isSkuSearching, setIsSkuSearching] = useState(false)
-  const [searchingSku, setSearchingSku] = useState<string | null>(null)
 
   // Track streaming finish to trigger auto-speak if enabled
   const wasStreamingRef = useRef(false)
@@ -171,80 +139,35 @@ export function ChatShell() {
     }
   }, [])
 
-  const hasBootstrappedResponseCacheRef = useRef(false)
-
-  // Listen to Firebase Auth state & Cloud Firestore in real time for cross-device memory
+  // Listen to Cloud Firestore in real time for cross-device memory (PC + Samsung)
   useEffect(() => {
-    let unsubscribeFirestore: (() => void) | undefined
-
-    const startConversationListener = () => {
-      if (unsubscribeFirestore) {
-        unsubscribeFirestore()
-        unsubscribeFirestore = undefined
-      }
-      try {
-        unsubscribeFirestore = listenToConversation(
-          ACTIVE_SESSION_ID,
-          (firestoreDocs) => {
-            if (firestoreDocs && firestoreDocs.length > 0) {
-              setIsFirestoreConnected(true)
-              if (!isStreamingRef.current) {
-                const uiMsgs: Message[] = firestoreDocs.map((doc) => messageDocumentToUIMessage(doc))
-                setMessages(uiMsgs)
-              }
-            } else if (auth.currentUser) {
-              seedFirestoreConversations(false)
-                .then((res) => {
-                  if (res.success) {
-                    setIsFirestoreConnected(true)
-                  }
-                })
-                .catch(() => {})
-            }
-          },
-          50,
-          () => {
-            setIsFirestoreConnected(false)
+    let unsubscribe: (() => void) | undefined
+    try {
+      unsubscribe = listenToConversation(ACTIVE_SESSION_ID, (firestoreDocs) => {
+        if (firestoreDocs && firestoreDocs.length > 0) {
+          setIsFirestoreConnected(true)
+          if (!isStreamingRef.current) {
+            const uiMsgs: Message[] = firestoreDocs.map((doc) => messageDocumentToUIMessage(doc))
+            setMessages(uiMsgs)
           }
-        )
-      } catch {
-        setIsFirestoreConnected(false)
-      }
-    }
-
-    startConversationListener()
-
-    const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
-      if (user) {
-        startConversationListener()
-        if (!hasBootstrappedResponseCacheRef.current) {
-          hasBootstrappedResponseCacheRef.current = true
-          seedFirestoreConversations(false).catch(() => {})
-          const headers = await getAuthHeaders()
-          fetch("/api/qa-cache", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              ...headers,
-            },
-            body: JSON.stringify({ action: "seed" }),
-          }).catch(() => {})
+        } else {
+          // If Firestore is empty, auto-inject the initial conversation context
+          seedFirestoreConversations(false)
+            .then((res) => {
+              if (res.success) {
+                setIsFirestoreConnected(true)
+              }
+            })
+            .catch((err) => console.warn("Auto-seed error:", err))
         }
-      }
-    })
+      })
+    } catch (e) {
+      console.warn("Firestore listener not connected, falling back to local storage:", e)
+    }
 
     return () => {
-      if (unsubscribeFirestore) unsubscribeFirestore()
-      unsubscribeAuth()
+      if (unsubscribe) unsubscribe()
     }
-  }, [])
-
-  // Listen to live customer specialist chat requests coming from branch /kiosk stations
-  useEffect(() => {
-    const unsubscribe = listenToActiveKioskSessions((sessions) => {
-      setKioskSessions(sessions)
-    })
-    return () => unsubscribe()
   }, [])
 
   // Load messages from localStorage on mount as backup
@@ -256,9 +179,6 @@ export function ChatShell() {
         const messagesWithDates = parsed.map((msg: Message) => ({
           ...msg,
           createdAt: new Date(msg.createdAt),
-          deliveredAt: msg.deliveredAt ? new Date(msg.deliveredAt) : undefined,
-          readAt: msg.readAt ? new Date(msg.readAt) : undefined,
-          status: msg.status || "read",
         }))
         setMessages(messagesWithDates)
       }
@@ -290,37 +210,12 @@ export function ChatShell() {
   const handleSeedConversation = useCallback(async () => {
     setIsSeeding(true)
     try {
-      if (!auth.currentUser) {
-        await googleSignIn()
-      }
       const res = await seedFirestoreConversations(true)
-      const headers = await getAuthHeaders()
-      await fetch("/api/qa-cache", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...headers,
-        },
-        body: JSON.stringify({ action: "seed", force: true }),
-      }).catch(() => {})
       if (res.success) {
         setIsFirestoreConnected(true)
-        setAuthBanner({
-          message: "סנכרון השיחה וקולקציית response_cache הושלם בהצלחה בענן Firestore!",
-          type: "success",
-        })
-      } else {
-        setAuthBanner({
-          message: res.message,
-          type: "error",
-        })
       }
     } catch (err) {
       console.error("Failed to seed conversation in Firestore:", err)
-      setAuthBanner({
-        message: "נדרשת התחברות לחשבון Google לצורך כתיבה ל-Firestore.",
-        type: "error",
-      })
     } finally {
       setIsSeeding(false)
     }
@@ -334,15 +229,12 @@ export function ChatShell() {
       stopSpeech()
       setError(null)
 
-      const userMessageId = generateId()
       const userMessage: Message = {
-        id: userMessageId,
+        id: generateId(),
         role: "user",
         content: content.trim() || "נועה תציצ בתמונה ",
         createdAt: new Date(),
         imageData,
-        device: detectDevice(),
-        status: "sending",
       }
 
       const assistantMessage: Message = {
@@ -352,45 +244,12 @@ export function ChatShell() {
         createdAt: new Date(),
       }
 
-      // Check if this user query triggers a SKU lookup
-      const detectedSku = extractSkuFromText(content)
-      const isSkuQuery = Boolean(
-        detectedSku ||
-        /(?:מק["״]?ט|מקט|sku|תמונת מוצר|תמונה של|מילון לוגיסטי)/i.test(content)
-      )
-
-      if (isSkuQuery) {
-        setIsSkuSearching(true)
-        setSearchingSku(detectedSku)
-      }
-
       const newMessages = [...messages, userMessage, assistantMessage]
       setMessages(newMessages)
       setIsStreaming(true)
 
-      // Automated Read Receipt Progression:
-      // 1. After 250ms -> "sent" (single check)
-      // 2. After 900ms -> "delivered" (double grey check)
-      setTimeout(() => {
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === userMessageId && m.status === "sending" ? { ...m, status: "sent" } : m
-          )
-        )
-      }, 250)
-
-      setTimeout(() => {
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === userMessageId && (m.status === "sending" || m.status === "sent")
-              ? { ...m, status: "delivered", deliveredAt: new Date() }
-              : m
-          )
-        )
-      }, 900)
-
       // שמירת הודעת המשתמש ב-Cloud Firestore
-      saveMessage(ACTIVE_SESSION_ID, "user", userMessage.content, detectDevice(), false, undefined, undefined, "read").catch((err) =>
+      saveMessage(ACTIVE_SESSION_ID, "user", userMessage.content, detectDevice()).catch((err) =>
         console.warn("Could not save user message to Firestore:", err)
       )
 
@@ -412,13 +271,11 @@ export function ChatShell() {
 
         const deviceId = getOrCreateDeviceId()
         const targetUserId = currentSession?.userId || "user_rami_masarweh"
-        const authHeaders = await getAuthHeaders()
 
         const response = await fetch("/api/chat", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            ...authHeaders,
           },
           body: JSON.stringify({
             messages: [...messages, userMessage].map((m) => ({
@@ -446,34 +303,10 @@ export function ChatShell() {
           } = {}
 
           try {
-            // Read stream only once to prevent "body stream already read" TypeError
-            const rawBody = await response.text()
-            try {
-              errData = JSON.parse(rawBody)
-            } catch {
-              errData = { message: rawBody }
-            }
+            errData = await response.json()
           } catch {
-            errData = { message: `שגיאת תקשורת (${response.status})` }
-          }
-
-          // Unpack nested JSON error message if present (e.g. from upstream Gemini API)
-          let finalErrorMessage = errData.message || errData.error || `שגיאת אימות / תקשורת (${response.status})`
-          if (typeof finalErrorMessage === "string" && finalErrorMessage.startsWith("{")) {
-            try {
-              const parsed = JSON.parse(finalErrorMessage)
-              if (parsed?.error?.message) {
-                finalErrorMessage = parsed.error.message
-              }
-            } catch {}
-          }
-          if (
-            typeof finalErrorMessage === "string" &&
-            (finalErrorMessage.includes("503") ||
-              finalErrorMessage.includes("UNAVAILABLE") ||
-              finalErrorMessage.includes("high demand"))
-          ) {
-            finalErrorMessage = "עומס רגעי בענן המודלים. המערכת שומרת על הנתונים שלך, אנא לחץ שוב 'שלח'."
+            const txt = await response.text()
+            errData = { message: txt }
           }
 
           // במידה ונדרש אימות מכשיר נוסף (OTP / Device Pairing)
@@ -492,40 +325,8 @@ export function ChatShell() {
             return
           }
 
-          throw new Error(finalErrorMessage)
+          throw new Error(errData.message || errData.error || `שגיאת אימות / תקשורת (${response.status})`)
         }
-
-        const responseIntent = response.headers.get("X-Noa-Intent")
-        let resolvedCounterData: CounterKnowledgeBundle | undefined
-
-        const counterPromise =
-          responseIntent === "counter_sales_training"
-            ? fetch("/api/counter-knowledge", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  messages: [...messages, userMessage].map((m) => ({
-                    role: m.role,
-                    content: m.content,
-                  })),
-                }),
-                signal: controller.signal,
-              })
-                .then((r) => (r.ok ? r.json() : null))
-                .then((data) => {
-                  if (data?.counterData) {
-                    resolvedCounterData = data.counterData as CounterKnowledgeBundle
-                    setMessages((prev) =>
-                      prev.map((msg) =>
-                        msg.id === assistantMessage.id
-                          ? { ...msg, counterData: resolvedCounterData }
-                          : msg
-                      )
-                    )
-                  }
-                })
-                .catch(() => {})
-            : Promise.resolve()
 
         const reader = response.body?.getReader()
         const decoder = new TextDecoder()
@@ -541,41 +342,17 @@ export function ChatShell() {
 
           if (done) break
 
-          // First incoming chunk indicates data source query has responded & recipient has read
-          setIsSkuSearching(false)
-
           const chunk = decoder.decode(value, { stream: true })
           accumulatedContent += chunk
 
           setMessages((prev) =>
-            prev.map((msg) => {
-              if (msg.id === assistantMessage.id) {
-                return {
-                  ...msg,
-                  content: accumulatedContent,
-                  ...(resolvedCounterData ? { counterData: resolvedCounterData } : {}),
-                }
-              }
-              if (msg.id === userMessageId && msg.status !== "read") {
-                return { ...msg, status: "read", readAt: new Date() }
-              }
-              return msg
-            }),
+            prev.map((msg) => (msg.id === assistantMessage.id ? { ...msg, content: accumulatedContent } : msg)),
           )
         }
 
-        await counterPromise
-
         // שמירת תשובת נועה ב-Cloud Firestore לסנכרון מלא
         if (accumulatedContent.trim()) {
-          saveMessage(
-            ACTIVE_SESSION_ID,
-            "model",
-            accumulatedContent,
-            "pc",
-            false,
-            resolvedCounterData ? { counterData: resolvedCounterData } : undefined
-          ).catch((err) =>
+          saveMessage(ACTIVE_SESSION_ID, "model", accumulatedContent, "pc").catch((err) =>
             console.warn("Could not save assistant message to Firestore:", err)
           )
         }
@@ -593,8 +370,6 @@ export function ChatShell() {
         }
       } finally {
         setIsStreaming(false)
-        setIsSkuSearching(false)
-        setSearchingSku(null)
         setAbortController(null)
       }
     },
@@ -613,8 +388,6 @@ export function ChatShell() {
   }, [messages, sendMessage])
 
   const stopStreaming = useCallback(() => {
-    setIsSkuSearching(false)
-    setSearchingSku(null)
     if (abortController) {
       abortController.abort()
     }
@@ -644,293 +417,173 @@ export function ChatShell() {
     }
   }, [messages.length, clearChat])
 
-  if (activeView === "branch_builder") {
-    return (
-      <VisualBranchBuilder
-        onBackToChat={() => setActiveView("chat")}
-        userName={currentSession ? currentSession.name : "ראמי מסארוה"}
-      />
-    )
-  }
-
   return (
     <div
-      className="relative h-dvh w-full max-w-[100vw] overflow-hidden flex flex-col bg-stone-50"
-      dir="rtl"
+      className="relative h-dvh bg-stone-50 overflow-hidden"
+      style={{
+        boxShadow:
+          "rgba(14, 63, 126, 0.04) 0px 0px 0px 1px, rgba(42, 51, 69, 0.04) 0px 1px 1px -0.5px, rgba(42, 51, 70, 0.04) 0px 3px 3px -1.5px, rgba(42, 51, 70, 0.04) 0px 6px 6px -3px, rgba(14, 63, 126, 0.04) 0px 12px 12px -6px, rgba(14, 63, 126, 0.04) 0px 24px 24px -12px",
+      }}
     >
-      {/* Ambient Video Background Layer */}
+      {/* Semi-transparent Thinking Video Background & Controls */}
       <VideoBackground isStreaming={isStreaming} />
 
-      {/* Compact Mobile-First Top App Bar (<= 56px + safe area top) */}
+      {/* Top Header Bar */}
       <header
         id="chat-header-bar"
-        className="relative z-20 shrink-0 w-full border-b border-stone-200/80 bg-white/92 backdrop-blur-md pt-[env(safe-area-inset-top)]"
+        className="absolute top-2.5 sm:top-3 left-3 right-3 sm:left-4 sm:right-4 z-20 flex items-center justify-between gap-2 pointer-events-none"
+        dir="rtl"
       >
-        <div className="max-w-5xl mx-auto h-14 px-3 sm:px-5 flex items-center justify-between gap-2">
-          {/* Brand Lockup (1 clean horizontal row, zero pill clutter) */}
-          <div className="flex items-center gap-2.5 min-w-0">
-            <img
-              src="/assets/noa-profile.png"
-              alt="נועה — מדריכת הדלפק החכמה | ח. סבן"
-              className="w-9 h-9 rounded-full object-cover object-top border border-stone-200 shadow-2xs shrink-0"
-              referrerPolicy="no-referrer"
-            />
-            <div className="min-w-0 leading-tight">
-              <div className="flex items-center gap-1.5">
-                <span className="text-sm sm:text-[15px] font-bold text-stone-900 truncate">
-                  נועה · מדריכת הדלפק
-                </span>
-              </div>
-              <p className="text-[11px] text-stone-500 truncate">
-                ח. סבן חומרי בניין · {currentSession ? currentSession.name : "ראמי מסארוה"}
-              </p>
-            </div>
-          </div>
+        <div
+          className="flex items-center gap-2 pointer-events-auto bg-white/90 backdrop-blur-md px-3 py-1.5 rounded-full border border-stone-200/80 shadow-xs max-w-[65%] sm:max-w-none"
+        >
+          <img
+            src="/assets/noa-profile.png"
+            alt="נועה AI - ח. סבן"
+            className="w-6 h-6 rounded-full object-cover object-top border border-blue-600 shadow-2xs shrink-0"
+            referrerPolicy="no-referrer"
+          />
+          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+          <span className="text-xs font-bold text-stone-800 shrink-0">נועה AI</span>
+          <span className="text-red-500 text-xs shrink-0">❤️</span>
+          <span className="text-stone-300 text-xs hidden sm:inline">|</span>
+          <span className="text-xs font-medium text-stone-600 hidden md:inline truncate">ח. סבן (1994) בע״מ</span>
+          <span className="text-stone-300 text-xs hidden sm:inline">|</span>
+          <span className="text-xs font-semibold text-emerald-800 truncate">
+            {currentSession ? currentSession.name : "ראמי מסארוה"}
+          </span>
 
-          {/* Actions Toolbar */}
-          <div id="chat-header-actions" className="flex items-center gap-1.5 shrink-0">
-            <PWAInstallButton />
+          {/* Hidden technical badges */}
+          <span
+            className="hidden"
+            title={currentSession ? `מכשיר נעול ומאובטח: ${currentSession.name} (${currentSession.role})` : "נעילת מכשיר אקטיבית"}
+          >
+            <Lock className="w-2.5 h-2.5 text-emerald-600" />
+            <span className="truncate max-w-[85px]">{currentSession ? currentSession.role : "מנהל תפעול"}</span>
+          </span>
 
-            {/* Quick Inventory Button (Visible on all viewports, 44px touch target on mobile) */}
-            <Button
-              id="product-inventory-toggle-button"
-              onClick={() => setIsInventoryOpen(true)}
-              variant="ghost"
-              size="sm"
-              className="min-h-[44px] min-w-[44px] md:min-h-[36px] md:min-w-0 px-2.5 md:px-3 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200/80 font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-              title="מאגר מלאי מוצרים (מילון_לוגיסטי)"
-              aria-label="מאגר מלאי מוצרים"
+          {isFirestoreConnected && (
+            <span
+              id="firestore-status-badge"
+              className="hidden"
+              title="מסונכרן בזמן אמת ל-Cloud Firestore"
             >
-              <Boxes className="w-4 h-4 text-sky-700 shrink-0" />
-              <span className="hidden md:inline">מאגר מלאי</span>
-            </Button>
+              <Database className="w-2.5 h-2.5 text-emerald-600" />
+              <span>ענן מסונכרן</span>
+            </span>
+          )}
+        </div>
 
-            {/* Desktop Secondary Actions */}
-            <div className="hidden md:flex items-center gap-1.5">
-              <Link
-                href="/kiosk"
-                className="min-h-[36px] px-3 rounded-xl bg-stone-100 hover:bg-stone-200/80 text-stone-900 border border-stone-200/80 font-semibold text-xs flex items-center gap-1.5 transition-colors"
-                title="פתח את עמדת הקיוסק הטכנית ללקוחות הסניף"
-              >
-                <MonitorSmartphone className="w-4 h-4 text-emerald-700 shrink-0" />
-                <span>קיוסק</span>
-              </Link>
+        {/* Redesigned Button Row Toolbar */}
+        <div
+          id="chat-header-actions"
+          className="flex items-center gap-1.5 pointer-events-auto shrink-0 bg-white/90 backdrop-blur-md p-1 rounded-full border border-stone-200/80 shadow-xs"
+        >
+          {/* Hidden dev/admin buttons kept for DOM references but hidden from chat room */}
+          <Button
+            id="device-security-button"
+            onClick={() => setIsAuthModalOpen(true)}
+            variant="outline"
+            size="sm"
+            className="hidden"
+            aria-label="בקרת נעילת מכשיר והרשאות צוות"
+          >
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+            <span>נעילת מכשיר</span>
+          </Button>
 
-              <Button
-                id="kiosk-inbox-toggle-button"
-                onClick={() => setIsKioskInboxOpen(true)}
-                variant="ghost"
-                size="sm"
-                className="min-h-[36px] px-3 rounded-xl bg-white hover:bg-stone-100 text-stone-900 border border-stone-200/80 font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
-                title="מענה בזמן אמת ללקוחות עמדת הקיוסק"
-              >
-                <Headset className="w-4 h-4 text-emerald-700 shrink-0" />
-                <span>פניות קיוסק</span>
-                {kioskSessions.filter((s) => s.status === "waiting_specialist").length > 0 && (
-                  <span className="font-mono tabular-nums text-[11px] bg-emerald-700 text-white px-1.5 py-0.5 rounded-md">
-                    {kioskSessions.filter((s) => s.status === "waiting_specialist").length}
-                  </span>
-                )}
-              </Button>
+          <Button
+            id="seed-firestore-button"
+            onClick={handleSeedConversation}
+            disabled={isSeeding}
+            variant="outline"
+            size="sm"
+            className="hidden"
+            aria-label="הזרק נתוני שיחה ורענן הקשר ב-Cloud Firestore"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+            <span>{isSeeding ? "מזריק..." : "הזרק הקשר"}</span>
+          </Button>
 
-              <Button
-                id="whatsapp-simulator-toggle-button"
-                onClick={() => setIsWhatsAppSimulatorOpen(true)}
-                variant="ghost"
-                size="sm"
-                className="min-h-[36px] px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200/80 font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
-                title="סימולטור מענה וואטסאפ ללקוחות"
-                aria-label="מענה וואטסאפ ללקוחות"
-              >
-                <MessageSquare className="w-4 h-4 text-emerald-700 shrink-0" />
-                <span>וואטסאפ</span>
-              </Button>
+          <PWAInstallButton />
 
-              <Button
-                id="branch-builder-toggle-button"
-                onClick={() => setActiveView("branch_builder")}
-                variant="ghost"
-                size="sm"
-                className="min-h-[36px] px-3 rounded-xl bg-stone-100 hover:bg-stone-200/80 text-stone-800 border border-stone-200/80 font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
-                title="בונה הענפים הלוגיסטי"
-                aria-label="בונה ענפים"
-              >
-                <GitBranch className="w-4 h-4 text-purple-700 shrink-0" />
-                <span>בונה ענפים</span>
-              </Button>
+          {/* Voice Auto-Speak Toggle Button */}
+          <Button
+            id="voice-auto-speak-toggle"
+            onClick={toggleAutoSpeak}
+            variant="ghost"
+            size="sm"
+            className={cn(
+              "h-8 px-2.5 sm:px-3 rounded-full font-semibold text-xs flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer shadow-2xs border",
+              autoSpeakEnabled
+                ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300/80"
+                : "bg-stone-100/90 hover:bg-stone-200/80 text-stone-600 hover:text-stone-900 border-stone-200/60",
+            )}
+            title={
+              autoSpeakEnabled
+                ? "קול של נועה מופעל (נועה מדברת אוטומטית בעברית נשית בכל תשובה) - לחץ להשתקה"
+                : "קול של נועה מושתק (השמעה ידנית בלבד לפי דרישה) - לחץ להפעלה אוטומטית"
+            }
+            aria-label={autoSpeakEnabled ? "השתקת קול נועה" : "הפעלת קול נועה"}
+          >
+            {autoSpeakEnabled ? (
+              <>
+                <Volume2 className="w-3.5 h-3.5 text-emerald-600 animate-pulse shrink-0" />
+                <span className="hidden sm:inline">קול פעיל</span>
+                <span className="sm:hidden">קול</span>
+              </>
+            ) : (
+              <>
+                <VolumeX className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                <span className="hidden sm:inline">קול כבוי</span>
+                <span className="sm:hidden">קול</span>
+              </>
+            )}
+          </Button>
 
-              <Button
-                id="voice-auto-speak-toggle"
-                onClick={toggleAutoSpeak}
-                variant="ghost"
-                size="sm"
-                className={cn(
-                  "min-h-[36px] px-3 rounded-xl font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer border",
-                  autoSpeakEnabled
-                    ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200"
-                    : "bg-stone-100 hover:bg-stone-200/80 text-stone-700 border-stone-200/80",
-                )}
-                title={autoSpeakEnabled ? "קול אוטומטי פעיל" : "הקראה לפי דרישה"}
-                aria-label={autoSpeakEnabled ? "השתקת קול נועה" : "הפעלת קול נועה"}
-              >
-                {autoSpeakEnabled ? (
-                  <Volume2 className="w-4 h-4 text-emerald-700 shrink-0" />
-                ) : (
-                  <VolumeX className="w-4 h-4 text-stone-500 shrink-0" />
-                )}
-                <span>{autoSpeakEnabled ? "קול פעיל" : "קול"}</span>
-              </Button>
-
-              <VideoBackgroundSettingsButton isStreaming={isStreaming} />
-
-              <Button
-                id="device-auth-toggle-button"
-                onClick={() => setIsAuthModalOpen(true)}
-                variant="ghost"
-                size="sm"
-                className="min-h-[36px] px-3 rounded-xl bg-stone-100 hover:bg-stone-200/80 text-stone-800 font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer border border-stone-200/80"
-                aria-label="נעילת מכשיר וסנכרון ענן"
-                title="נעילת מכשיר וסנכרון ענן"
-              >
-                <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
-                <span>חיבור ענן</span>
-              </Button>
-
-              <Button
-                id="clear-history-button"
-                onClick={handleStartNewSession}
-                variant="ghost"
-                size="sm"
-                className="min-h-[36px] px-3 rounded-xl bg-stone-100 hover:bg-stone-200/80 text-stone-800 font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer border border-stone-200/80"
-                aria-label="התחל שיחה חדשה"
-                title="התחל שיחה חדשה"
-              >
-                <RotateCcw className="w-4 h-4 text-stone-600 shrink-0" />
-                <span>שיחה חדשה</span>
-              </Button>
-            </div>
-
-            {/* Mobile Overflow Menu (keeps header uncrowded & <= 56px) */}
-            <div className="md:hidden">
-              <DropdownMenu dir="rtl">
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="min-h-[44px] min-w-[44px] rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 border border-stone-200/80 cursor-pointer"
-                    aria-label="תפריט פעולות"
-                  >
-                    <MoreVertical className="w-5 h-5" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="end"
-                  sideOffset={8}
-                  className="w-56 rounded-2xl p-1.5 bg-white border border-stone-200 shadow-xl z-50 [direction:rtl]"
-                >
-                  <DropdownMenuItem
-                    onClick={handleStartNewSession}
-                    className="min-h-[44px] rounded-xl gap-2.5 text-sm font-medium text-stone-800 cursor-pointer"
-                  >
-                    <RotateCcw className="w-4 h-4 text-stone-600" />
-                    <span>שיחה חדשה</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    asChild
-                    className="min-h-[44px] rounded-xl gap-2.5 text-sm font-medium text-stone-900 cursor-pointer"
-                  >
-                    <Link href="/kiosk">
-                      <MonitorSmartphone className="w-4 h-4 text-emerald-700" />
-                      <span>עמדת קיוסק טכנית</span>
-                    </Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => setIsKioskInboxOpen(true)}
-                    className="min-h-[44px] rounded-xl gap-2.5 text-sm font-medium text-stone-900 cursor-pointer"
-                  >
-                    <Headset className="w-4 h-4 text-emerald-700" />
-                    <span>פניות מומחה מהקיוסק ({kioskSessions.length})</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => setIsWhatsAppSimulatorOpen(true)}
-                    className="min-h-[44px] rounded-xl gap-2.5 text-sm font-medium text-emerald-800 cursor-pointer"
-                  >
-                    <MessageSquare className="w-4 h-4 text-emerald-600" />
-                    <span>מענה וואטסאפ ללקוחות</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => setActiveView("branch_builder")}
-                    className="min-h-[44px] rounded-xl gap-2.5 text-sm font-medium text-stone-800 cursor-pointer"
-                  >
-                    <GitBranch className="w-4 h-4 text-purple-600" />
-                    <span>בונה ענפים לוגיסטי</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={toggleAutoSpeak}
-                    className="min-h-[44px] rounded-xl gap-2.5 text-sm font-medium text-stone-800 cursor-pointer"
-                  >
-                    {autoSpeakEnabled ? (
-                      <Volume2 className="w-4 h-4 text-emerald-600" />
-                    ) : (
-                      <VolumeX className="w-4 h-4 text-stone-500" />
-                    )}
-                    <span>{autoSpeakEnabled ? "השתק הקראה אוטומטית" : "הפעל הקראה אוטומטית"}</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    onClick={() => setIsAuthModalOpen(true)}
-                    className="min-h-[44px] rounded-xl gap-2.5 text-sm font-medium text-stone-700 cursor-pointer"
-                  >
-                    <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                    <span>סטטוס מכשיר וסנכרון</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={handleSeedConversation}
-                    disabled={isSeeding}
-                    className="min-h-[44px] rounded-xl gap-2.5 text-sm font-medium text-stone-700 cursor-pointer"
-                  >
-                    <Sparkles className="w-4 h-4 text-amber-600" />
-                    <span>{isSeeding ? "מרענן הקשר..." : "סנכרן הקשר שיחה"}</span>
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-          </div>
+          <Button
+            id="clear-history-button"
+            onClick={handleStartNewSession}
+            variant="ghost"
+            size="sm"
+            className="h-8 px-3.5 rounded-full bg-stone-100 hover:bg-stone-200/80 text-stone-800 hover:text-stone-950 font-semibold text-xs flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer shadow-2xs border border-stone-200/60 group"
+            aria-label="התחל שיחה חדשה ונקה היסטוריה"
+            title="מחיקת היסטוריית השיחה והתחלת סשן חדש"
+          >
+            <RotateCcw className="w-3.5 h-3.5 text-stone-500 transition-transform duration-300 group-hover:-rotate-90 group-hover:text-stone-800" />
+            <span>שיחה חדשה</span>
+          </Button>
         </div>
       </header>
 
-      {/* Non-overlapping Security/Auth Alert Banner */}
+      {/* Floating Auth & Security Alert Banner */}
       {authBanner && (
         <div
-          className={cn(
-            "relative z-20 shrink-0 mx-3 sm:mx-auto sm:max-w-3xl sm:w-full mt-2 px-3 py-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs font-medium",
+          className={`absolute top-14 left-4 right-4 z-30 p-2.5 sm:p-3 rounded-xl shadow-md border flex items-center justify-between gap-2 text-xs font-medium backdrop-blur-md transition-all ${
             authBanner.type === "success"
-              ? "bg-emerald-50 border-emerald-200 text-emerald-900"
-              : "bg-red-50 border-red-200 text-red-900"
-          )}
+              ? "bg-emerald-50/95 border-emerald-300 text-emerald-900"
+              : "bg-red-50/95 border-red-300 text-red-900"
+          }`}
+          dir="rtl"
         >
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-2">
             {authBanner.type === "success" ? (
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
             ) : (
               <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
             )}
-            <span className="truncate">{authBanner.message}</span>
+            <span>{authBanner.message}</span>
           </div>
           <button
-            type="button"
             onClick={() => setAuthBanner(null)}
-            className="min-h-[32px] min-w-[32px] flex items-center justify-center text-stone-500 hover:text-stone-800 rounded-lg cursor-pointer shrink-0"
-            aria-label="סגור התראה"
+            className="text-stone-500 hover:text-stone-800 text-xs px-2 py-0.5 rounded cursor-pointer"
           >
             ✕
           </button>
         </div>
       )}
 
-      {/* Scrollable Chat Viewport */}
-      <main className="relative z-10 flex-1 min-h-0 w-full flex flex-col">
+      <div className="relative z-10 h-full w-full">
         <MessageList
           messages={messages}
           isStreaming={isStreaming}
@@ -942,9 +595,8 @@ export function ChatShell() {
           isLoadingSpeech={isLoadingSpeech}
           onToggleSpeech={speak}
         />
-      </main>
+      </div>
 
-      {/* Bottom Safe-Area Docked Composer */}
       <Composer
         onSend={sendMessage}
         onStop={() => {
@@ -955,8 +607,6 @@ export function ChatShell() {
         disabled={!!error}
         selectedModel={selectedModel}
         onModelChange={handleModelChange}
-        isSkuSearching={isSkuSearching}
-        searchingSku={searchingSku}
       />
 
       <OfflineIndicator />
@@ -1045,33 +695,6 @@ export function ChatShell() {
           }}
         />
       )}
-
-      {/* WhatsApp Customer Response Simulator (4 Core Branches) */}
-      <WhatsAppReplySimulator
-        isOpen={isWhatsAppSimulatorOpen}
-        onClose={() => setIsWhatsAppSimulatorOpen(false)}
-        onFlyToBranch={() => {
-          setIsWhatsAppSimulatorOpen(false)
-          setActiveView("branch_builder")
-        }}
-      />
-
-      {/* Live Inventory Browser (מילון_לוגיסטי) */}
-      <ProductInventoryModal
-        isOpen={isInventoryOpen}
-        onClose={() => setIsInventoryOpen(false)}
-        onSendProductToChat={(promptText) => {
-          sendMessage(promptText)
-        }}
-      />
-
-      {/* Live Kiosk Customer Specialist Inbox */}
-      <KioskStaffInboxModal
-        isOpen={isKioskInboxOpen}
-        onClose={() => setIsKioskInboxOpen(false)}
-        staffName={currentSession ? currentSession.name : "ראמי מסארוה"}
-        sessions={kioskSessions}
-      />
     </div>
   )
 }

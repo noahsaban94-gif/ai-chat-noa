@@ -12,12 +12,8 @@ import {
 } from "firebase/firestore"
 import { db } from "@/lib/firebase-auth"
 import type { AuthorizedUser, DevicePairingRequest } from "@/lib/types/device-auth"
-import { requireApiAuth } from "@/lib/api-auth"
 
 export async function POST(req: Request) {
-  const authCheck = await requireApiAuth(req)
-  if (!authCheck.authorized) return authCheck.response
-
   try {
     const body = await req.json().catch(() => ({}))
     const { userId, deviceId, otpCode } = body

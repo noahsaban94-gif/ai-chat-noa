@@ -3,10 +3,9 @@
 import { useState } from "react"
 import { cn } from "@/lib/utils"
 import type { Message } from "./chat-shell"
-import { Clock, Volume2, VolumeX, Loader2, X } from "lucide-react"
+import { Clock, Volume2, VolumeX, Loader2 } from "lucide-react"
 import { MarkdownRenderer } from "./markdown-renderer"
-import { ReadReceiptIndicator } from "./read-receipt-indicator"
-import { CounterCoachingCards } from "./counter-coaching-cards"
+import Image from "next/image"
 
 interface MessageBubbleProps {
   message: Message
@@ -15,9 +14,9 @@ interface MessageBubbleProps {
   isSpeaking?: boolean
   isLoadingSpeech?: boolean
   onToggleSpeech?: (messageId: string, text: string) => void
-  onReplyWhatsApp?: (phone: string, name: string) => void
 }
 
+// Format time for display (e.g. 10:24)
 export function formatTime(date: Date | string | number | undefined): string {
   if (!date) return ""
   try {
@@ -29,6 +28,7 @@ export function formatTime(date: Date | string | number | undefined): string {
   }
 }
 
+// Format full date and time for tooltip and accessibility
 export function formatFullDateTime(date: Date | string | number | undefined): string {
   if (!date) return ""
   try {
@@ -55,107 +55,187 @@ export function MessageBubble({
   isLoadingSpeech = false,
   onToggleSpeech,
 }: MessageBubbleProps) {
-  const [zoomedImage, setZoomedImage] = useState<string | null>(null)
   const isUser = message.role === "user"
   const timeFormatted = formatTime(message.createdAt)
   const fullDateTime = formatFullDateTime(message.createdAt)
 
   return (
-    <>
+    <div
+      id={`message-item-${message.id}`}
+      className={cn(
+        "flex max-w-[95%] md:max-w-[85%] gap-2.5",
+        isUser
+          ? "ml-auto flex-row-reverse user-message-enter"
+          : "mr-auto animate-in fade-in slide-in-from-bottom-2 duration-300 items-end",
+      )}
+      style={message.id === "OIhXf4iq5qKDJYMSSYQd" ? { backgroundColor: "#1372cd" } : undefined}
+    >
+      {/* Avatar */}
       <div
-        id={`message-item-${message.id}`}
         className={cn(
-          "flex w-full min-w-0 gap-2 sm:gap-2.5",
-          isUser
-            ? "flex-row-reverse user-message-enter"
-            : "animate-in fade-in slide-in-from-bottom-2 duration-300 items-start",
+          "w-10 h-10 rounded-full flex items-center justify-center shrink-0 relative",
+          isUser ? "bg-white border border-emerald-500/20" : "",
+          !isUser && isStreaming && "sticky bottom-4 self-end transition-all duration-300",
         )}
+        style={{
+          boxShadow: isUser
+            ? "rgba(14, 63, 126, 0.04) 0px 0px 0px 1px, rgba(42, 51, 69, 0.04) 0px 1px 1px -0.5px, rgba(42, 51, 70, 0.04) 0px 3px 3px -1.5px, rgba(42, 51, 70, 0.04) 0px 6px 6px -3px, rgba(14, 63, 126, 0.04) 0px 12px 12px -6px, rgba(14, 63, 126, 0.04) 0px 24px 24px -12px"
+            : "none",
+        }}
+        aria-hidden="true"
       >
-        {/* Compact Responsive Avatar */}
-        <div
-          className={cn(
-            "w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center shrink-0 mt-5",
-            isUser
-              ? "bg-emerald-700 text-white border border-emerald-800/20 shadow-2xs"
-              : "",
-          )}
-          aria-hidden="true"
-        >
-          {isUser ? (
-            <span className="text-xs sm:text-sm font-bold">ר</span>
-          ) : (
+        {isUser ? (
+          <span className="text-sm font-bold text-emerald-700">ר</span>
+        ) : (
+          <div className="relative">
             <img
               src="/assets/noa-profile.png"
-              alt="נועה — מדריכת הדלפק"
-              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full object-cover object-top border border-stone-200 shadow-2xs"
+              alt="נועה AI - ח. סבן"
+              className="w-10 h-10 rounded-full object-cover object-top border-2 border-blue-600 shadow-sm"
               referrerPolicy="no-referrer"
             />
+            <span className="absolute -top-1 -right-1 text-[11px] select-none leading-none">❤️</span>
+          </div>
+        )}
+      </div>
+
+      {/* Message content */}
+      <div
+        className={cn("flex flex-col flex-1 min-w-0", isUser ? "items-end text-right" : "items-start text-right")}
+        style={message.id === "beiFOQh4h5W4B0Jlef94" ? { backgroundColor: "#d4e4f4" } : undefined}
+      >
+        {/* Role & Time header */}
+        <div
+          className={cn(
+            "flex items-center gap-1.5 mb-1 px-1 text-xs select-none",
+            isUser ? "flex-row-reverse" : "flex-row",
+          )}
+          dir="rtl"
+        >
+          {isUser ? (
+            <span className="font-semibold text-emerald-800">ראמי מסארוה</span>
+          ) : (
+            <span className="font-semibold text-stone-700 flex items-center gap-1">
+              <span
+                style={
+                  message.id === "OIhXf4iq5qKDJYMSSYQd"
+                    ? {
+                        color: "#f6f5f5",
+                        fontWeight: "bold",
+                        fontSize: "18px",
+                        textAlign: "right",
+                      }
+                    : undefined
+                }
+              >
+                נועה AI
+              </span>
+              <span className="text-red-500 text-[11px]">❤️</span>
+              <span
+                className="text-[10px] text-stone-400 font-normal hidden sm:inline"
+                style={
+                  message.id === "OIhXf4iq5qKDJYMSSYQd"
+                    ? { color: "#f38120" }
+                    : undefined
+                }
+              >
+                | ח. סבן
+              </span>
+            </span>
+          )}
+          <span className="text-stone-300 text-[10px]">•</span>
+          {timeFormatted && (
+            <time
+              dateTime={message.createdAt ? new Date(message.createdAt).toISOString() : undefined}
+              className="text-[11px] font-medium text-stone-500 flex items-center gap-1 tracking-tight"
+              title={fullDateTime}
+            >
+              <Clock
+                className="w-3 h-3 text-stone-400 inline shrink-0"
+                style={
+                  message.id === "OIhXf4iq5qKDJYMSSYQd"
+                    ? { color: "#eb9044" }
+                    : undefined
+                }
+              />
+              <span
+                style={
+                  message.id === "OIhXf4iq5qKDJYMSSYQd"
+                    ? { color: "#eda670" }
+                    : undefined
+                }
+              >
+                {timeFormatted}
+              </span>
+            </time>
+          )}
+          {message.device && (
+            <>
+              <span className="text-stone-300 text-[10px]">•</span>
+              <span className="text-[10px] font-medium text-stone-500 bg-stone-100/90 border border-stone-200/60 px-1.5 py-0.2 rounded-md">
+                {message.device === "samsung_mobile"
+                  ? "📱 סמסונג"
+                  : message.device === "whatsapp"
+                  ? "💬 וואטסאפ"
+                  : "💻 מחשב"}
+              </span>
+            </>
           )}
         </div>
 
-        {/* Message content */}
+        {/* Bubble */}
         <div
+          id={`message-bubble-${message.id}`}
           className={cn(
-            "flex flex-col flex-1 min-w-0",
-            isUser ? "items-end text-right" : "items-start text-right",
+            "rounded-2xl border-none overflow-hidden",
+            isUser
+              ? "bg-white text-stone-800 border border-stone-200 rounded-br-md shadow-xs"
+              : "bg-white/70 backdrop-blur-xs text-stone-800 rounded-bl-md border border-stone-200/50 p-3 shadow-xs",
           )}
+          style={{
+            boxShadow: isUser
+              ? "rgba(14, 63, 126, 0.04) 0px 0px 0px 1px, rgba(42, 51, 69, 0.04) 0px 1px 1px -0.5px, rgba(42, 51, 70, 0.04) 0px 3px 3px -1.5px, rgba(42, 51, 70, 0.04) 0px 6px 6px -3px, rgba(14, 63, 126, 0.04) 0px 12px 12px -6px, rgba(14, 63, 126, 0.04) 0px 24px 24px -12px"
+              : "none",
+            willChange: isStreaming ? "height" : "auto",
+            transition: "all 0.4s cubic-bezier(0.4, 0, 0.2, 1)",
+          }}
         >
-          {/* Role & Time header */}
           <div
-            className={cn(
-              "flex items-center gap-1.5 mb-1 px-1 text-[11px] select-none text-stone-500",
-              isUser ? "flex-row-reverse" : "flex-row",
-            )}
-            dir="rtl"
-          >
-            <span className={cn("font-semibold", isUser ? "text-emerald-800" : "text-stone-800")}>
-              {isUser ? "נציג דלפק" : "נועה"}
-            </span>
-            {!isUser && (
-              <span className="text-stone-400 hidden sm:inline">· מדריכת דלפק</span>
-            )}
-            {message.device && (
-              <>
-                <span className="text-stone-300">·</span>
-                <span className="text-[10px] text-stone-500">
-                  {message.device === "samsung_mobile"
-                    ? "מובייל"
-                    : message.device === "whatsapp"
-                    ? "וואטסאפ"
-                    : "דלפק"}
-                </span>
-              </>
-            )}
-          </div>
-
-          {/* Bubble */}
-          <div
-            id={`message-bubble-${message.id}`}
-            className={cn(
-              "w-full min-w-0 overflow-hidden rounded-2xl border shadow-2xs transition-colors",
-              isUser
-                ? "bg-emerald-50/90 border-emerald-200/90 text-stone-900 rounded-tr-sm px-3.5 py-2.5 sm:px-4 sm:py-3 max-w-fit"
-                : "bg-white/95 border-stone-200/90 text-stone-900 rounded-tl-sm px-3.5 py-2.5 sm:px-4 sm:py-3",
-            )}
+            className={cn(isUser ? "px-4 py-3" : "py-1")}
+            style={{
+              transition: "max-height 0.4s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.3s ease",
+              ...(!isUser
+                ? {
+                    fontWeight: "bold",
+                    fontFamily: "system-ui",
+                    fontSize: "15px",
+                  }
+                : {}),
+            }}
           >
             {isUser ? (
-              <div className="flex flex-col gap-2 min-w-0">
+              <div className="flex flex-col gap-2">
                 {message.imageData && (
-                  <button
-                    type="button"
-                    onClick={() => setZoomedImage(message.imageData || null)}
-                    className="block w-36 h-36 sm:w-44 sm:h-44 rounded-xl overflow-hidden border border-stone-200 bg-stone-100 cursor-zoom-in"
-                    aria-label="הגדל תמונה"
-                  >
-                    <img
-                      src={message.imageData}
-                      alt="תמונה שצורפה להודעה"
+                  <div className="w-20 h-20 rounded-lg overflow-hidden border border-stone-200">
+                    <Image
+                      src={message.imageData || "/placeholder.svg"}
+                      alt="Uploaded image"
+                      width={80}
+                      height={80}
                       className="w-full h-full object-cover"
-                      referrerPolicy="no-referrer"
                     />
-                  </button>
+                  </div>
                 )}
-                <p className="whitespace-pre-wrap break-words text-[15px] font-medium text-stone-900 leading-[1.6]">
+                <p
+                  className="whitespace-pre-wrap break-words text-[17px] font-bold text-[#089d0e] leading-[27px]"
+                  style={{
+                    fontSize: "17px",
+                    fontWeight: "bold",
+                    color: "#089d0e",
+                    fontFamily: "Arial",
+                    lineHeight: "27px",
+                  }}
+                >
                   {message.content}
                 </p>
               </div>
@@ -164,112 +244,85 @@ export function MessageBubble({
                 content={message.content || " "}
                 isStreaming={isStreaming}
                 onActionClick={onActionClick}
-                className="text-[15px] font-normal text-stone-900 leading-[1.65]"
+                className="text-[15px] font-bold [font-family:system-ui]"
+                style={
+                  message.id === "OIhXf4iq5qKDJYMSSYQd"
+                    ? {
+                        color: "#17065b",
+                        fontFamily: "Arial",
+                      }
+                    : undefined
+                }
               />
             )}
           </div>
-
-          {/* Structured Counter Sales Coaching Cards */}
-          {!isUser && !isStreaming && message.content && (
-            <CounterCoachingCards
-              counterData={message.counterData}
-              assistantContent={message.content}
-              onActionClick={onActionClick}
-            />
-          )}
-
-          {/* Timestamp, Read Receipt & Speech controls */}
-          <div
-            className={cn(
-              "flex items-center gap-2 text-[11px] text-stone-400 mt-1 px-1 select-none",
-              isUser ? "justify-end" : "justify-start",
-            )}
-            dir="rtl"
-          >
-            {timeFormatted && (
-              <div className="flex items-center gap-1 tabular-nums" title={fullDateTime}>
-                <Clock className="w-3 h-3 text-stone-400 shrink-0" />
-                <span>{timeFormatted}</span>
-                {isUser && (
-                  <ReadReceiptIndicator
-                    status={message.status || "read"}
-                    createdAt={message.createdAt}
-                    deliveredAt={message.deliveredAt}
-                    readAt={message.readAt}
-                    recipientName={
-                      message.device === "whatsapp"
-                        ? "נמען וואטסאפ"
-                        : "נועה AI (ח. סבן)"
-                    }
-                    theme="chat"
-                    size="sm"
-                    interactive={true}
-                  />
-                )}
-              </div>
-            )}
-
-            {!isUser && !isStreaming && onToggleSpeech && message.content && (
-              <button
-                type="button"
-                id={`speak-btn-${message.id}`}
-                onClick={() => onToggleSpeech(message.id, message.content)}
-                className={cn(
-                  "inline-flex items-center gap-1 min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer border",
-                  isSpeaking
-                    ? "bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200"
-                    : "bg-white hover:bg-stone-100 text-stone-600 hover:text-stone-900 border-stone-200/80",
-                )}
-                title={isSpeaking ? "עצור הקראה" : "השמע הודעה בקול"}
-                aria-label={isSpeaking ? "עצור הקראה" : "השמע הודעה בקול"}
-              >
-                {isLoadingSpeech ? (
-                  <>
-                    <Loader2 className="w-3 h-3 animate-spin text-stone-500" />
-                    <span>מכין קול...</span>
-                  </>
-                ) : isSpeaking ? (
-                  <>
-                    <VolumeX className="w-3 h-3 text-rose-600" />
-                    <span className="font-semibold text-rose-700">עצור</span>
-                  </>
-                ) : (
-                  <>
-                    <Volume2 className="w-3 h-3 text-stone-500" />
-                    <span>השמע</span>
-                  </>
-                )}
-              </button>
-            )}
-          </div>
         </div>
-      </div>
 
-      {/* Image Lightbox Preview */}
-      {zoomedImage && (
+        {/* Timestamp & Speech controls next to bubble footer */}
         <div
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setZoomedImage(null)}
+          className={cn(
+            "flex items-center gap-2 text-[11px] text-stone-400 mt-1 px-1.5 select-none",
+            isUser ? "justify-end" : "justify-start",
+          )}
           dir="rtl"
         >
-          <div className="relative max-w-lg w-full rounded-2xl overflow-hidden bg-stone-950 border border-stone-800 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+          {timeFormatted && (
+            <div
+              className="flex items-center gap-1"
+              title={fullDateTime}
+              style={
+                message.id === "OIhXf4iq5qKDJYMSSYQd"
+                  ? { fontWeight: "bold", color: "#ebb07f" }
+                  : undefined
+              }
+            >
+              <Clock
+                className="w-2.5 h-2.5 text-stone-400/80 shrink-0"
+                style={
+                  message.id === "OIhXf4iq5qKDJYMSSYQd"
+                    ? { color: "#f9811c" }
+                    : undefined
+                }
+              />
+              <span>{timeFormatted}</span>
+            </div>
+          )}
+
+          {/* Voice Speak Button for Noa's messages */}
+          {!isUser && !isStreaming && onToggleSpeech && message.content && (
             <button
               type="button"
-              onClick={() => setZoomedImage(null)}
-              className="absolute top-3 left-3 z-10 min-h-[40px] min-w-[40px] rounded-full bg-black/70 text-white flex items-center justify-center hover:bg-black cursor-pointer"
-              aria-label="סגור תמונה"
+              id={`speak-btn-${message.id}`}
+              onClick={() => onToggleSpeech(message.id, message.content)}
+              className={cn(
+                "flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium transition-all cursor-pointer active:scale-95",
+                isSpeaking
+                  ? "bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 shadow-2xs animate-pulse"
+                  : "bg-stone-100 hover:bg-stone-200/80 text-stone-600 hover:text-stone-900 border border-stone-200/60 shadow-2xs",
+              )}
+              title={isSpeaking ? "עצור הקראה של נועה" : "השמעת הודעה בקול נשי של נועה (עברית מלאה)"}
+              aria-label={isSpeaking ? "עצור הקראה" : "השמעת הודעה בקול"}
             >
-              <X className="w-5 h-5" />
+              {isLoadingSpeech ? (
+                <>
+                  <Loader2 className="w-3 h-3 animate-spin text-stone-500" />
+                  <span>מכין קול...</span>
+                </>
+              ) : isSpeaking ? (
+                <>
+                  <VolumeX className="w-3 h-3 text-rose-600" />
+                  <span className="font-semibold text-rose-700">עצור</span>
+                </>
+              ) : (
+                <>
+                  <Volume2 className="w-3 h-3 text-stone-500 hover:text-stone-800" />
+                  <span>השמעה</span>
+                </>
+              )}
             </button>
-            <img
-              src={zoomedImage}
-              alt="תצוגה מוגדלת"
-              className="w-full max-h-[80dvh] object-contain"
-              referrerPolicy="no-referrer"
-            />
-          </div>
+          )}
         </div>
-      )}
-    </>
+      </div>
+    </div>
   )
 }

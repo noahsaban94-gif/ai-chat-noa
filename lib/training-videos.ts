@@ -4,9 +4,9 @@ export interface TrainingProduct {
   category: "איטום" | "גבס ובנייה יבשה" | "בטיחות מנוף ושינוע" | "דבקים וריצוף" | "בטון וברזל"
   sku?: string
   keywords: string[]
-  youtubeUrl?: string
-  videoId?: string
-  videoTitle?: string
+  youtubeUrl: string
+  videoId: string
+  videoTitle: string
   duration?: string
   description: string
   keyTechnicalSteps: string[]
@@ -18,48 +18,6 @@ export interface TrainingProduct {
  * נגיש לשליפה מהירה לפי מילות מפתח, שם מוצר או נושא שיחה
  */
 export const TRAINING_PRODUCTS: TrainingProduct[] = [
-  {
-    id: "plasterboard-green-moisture-resistant-260",
-    name: "לוח גבס ירוק 260 עמידות מוגברת בלחות (עובי 12.5 מ״מ)",
-    category: "גבס ובנייה יבשה",
-    sku: "112260",
-    keywords: [
-      "112260",
-      "לוח גבס ירוק",
-      "גבס ירוק",
-      "גבס ירוק 260",
-      "לוח ירוק",
-      "עמידות מוגברת בלחות",
-      "עמיד לחות",
-      "עמיד ברטיבות",
-      "חדרים רטובים",
-      "מקלחות",
-      "חדרי רחצה",
-      "גבס למקלחות",
-      "לוחות גבס",
-      "אורבונד ירוק",
-      "טמבור ירוק",
-      "12.5",
-      "עובי 12.5",
-      "260",
-    ],
-    youtubeUrl: "https://www.youtube.com/watch?v=6B0Ih74mpkk",
-    videoId: "6B0Ih74mpkk",
-    videoTitle: "לוחות גבס ירוקים - עמידות ברטיבות, עוביים ויישום מקצועי בחדרים רטובים",
-    duration: "4:15",
-    description: "סרטון הדרכה מקצועי עבור לוח גבס ירוק 2.60 מ' (עובי 12.5 מ\"מ): עמידות מוגברת בלחות ומניעת ספיגת מים, התקנה נכונה בחדרי רחצה ומקלחות, מרווחי ניצבים ואיטום חיבורים.",
-    keyTechnicalSteps: [
-      "הכנת קונסטרוקציה: התקנת ניצבים במרווח של מקסימום 40 ס\"מ במרכז בחדרים רטובים (לעומת 60 ס\"מ בקיר רגיל) לתמיכה מחוזקת.",
-      "הגבהה מהרצפה: חובה להשאיר מרווח של 10-15 מ\"מ בין תחתית הלוח לרצפה למניעת עלייה קפילרית של נוזלים ומים.",
-      "קיבוע בברגים: שימוש בברגי גבס שחורים/פוספטיים עמידי קורוזיה כל 20-25 ס\"מ, ללא קריעת שכבת הנייר הירוק המוגנת.",
-      "איטום מישקים: מילוי מישקים בשפכטל ייעודי עמיד לחות (כגון שפכטל ירוק או פוליפיל גבס) ושילוב סרט שריון / רשת פיברגלס.",
-      "שכבת איטום נוספת: במקלחות ובאזורים עם התזה ישירה של מים (wet area), חובה ליישם חומר איטום צמנטי/פולימרי (כדוגמת סיקה 107) על גבי הגבס הירוק לפני הדבקת הקרמיקה.",
-    ],
-    safetyNotes: [
-      "אין ליישם לוח גבס ירוק באזורים פתוחים לגשם ישיר או כשכבת קיר חוץ.",
-      "לוחות 2.60 מ' שוקלים כ-24 ק\"ג — מומלץ להרים ולהרכיב בשני עובדים למניעת שבר בקצוות.",
-    ],
-  },
   {
     id: "sika-top-seal-107",
     name: "איטום צמנטי דו-רכיבי סיקה טופ סיל 107 (SikaTop Seal-107)",
@@ -80,6 +38,8 @@ export const TRAINING_PRODUCTS: TrainingProduct[] = [
       "איטום קירות",
       "רשת אינטרגלס",
     ],
+    youtubeUrl: "https://www.youtube.com/watch?v=Zc2g0QcE6Xw",
+    videoId: "Zc2g0QcE6Xw",
     videoTitle: "יישום איטום צמנטי דו-רכיבי SikaTop Seal-107 - הדרכה טכנית מלאה",
     duration: "4:20",
     description: "ציפוי צמנטי פולימרי דו-רכיבי גמיש לאיטום והגנה על משטחי בטון, מרפסות, חדרי רחצה ומאגרי מים.",
@@ -110,6 +70,8 @@ export const TRAINING_PRODUCTS: TrainingProduct[] = [
       "איטום פנלים",
       "סיקה פלקס",
     ],
+    youtubeUrl: "https://www.youtube.com/watch?v=f0bA8rY9r3w",
+    videoId: "f0bA8rY9r3w",
     videoTitle: "אופן יישום מסטיק איטום פוליאוריטני Sikaflex-11 FC+",
     duration: "3:15",
     description: "חומר איטום והדבקה גמיש ורב-תכליתי על בסיס פוליאוריטן, מתאים לחיבורי בטון, אלומיניום, עץ ופח.",
@@ -144,6 +106,8 @@ export const TRAINING_PRODUCTS: TrainingProduct[] = [
       "סרט שריון",
       "בידוד צמר סלעים",
     ],
+    youtubeUrl: "https://www.youtube.com/watch?v=rC2cQe2R8vE",
+    videoId: "rC2cQe2R8vE",
     videoTitle: "מדריך שלב-אחר-שלב: בניית מחיצת גבס מקצועית וקיבוע ניצבים ומסלולים",
     duration: "6:45",
     description: "מדריך שלם לבניית מחיצת גבס יבשה: שרטוט תוואי, התקנת מסלולים, העמדת ניצבים, פריסת בידוד וסגירה בלוחות.",
@@ -176,6 +140,8 @@ export const TRAINING_PRODUCTS: TrainingProduct[] = [
       "בטיחות פריקה",
       "רדיוס הנפה",
     ],
+    youtubeUrl: "https://www.youtube.com/watch?v=7uK8wX9aP6k",
+    videoId: "7uK8wX9aP6k",
     videoTitle: "בטיחות בעבודת מנוף להובלה ושינוע חומרי בניין באתרי בנייה",
     duration: "5:10",
     description: "כללי ברזל לסדרנים ונהגי מנוף של ח. סבן: פריסת רגליים מייצבות, בדיקת עומסים, שמירת מרחק מקווי מתח ושימוש נכון ברתמות ובמזלג.",
@@ -208,6 +174,8 @@ export const TRAINING_PRODUCTS: TrainingProduct[] = [
       "כרמית מיסטר פיקס",
       "גרניט פורצלן",
     ],
+    youtubeUrl: "https://www.youtube.com/watch?v=QkE9W6bA7v8",
+    videoId: "QkE9W6bA7v8",
     videoTitle: "הדרכה מעשית: יישום נכון של דבק קרמיקה וגרניט פורצלן C2TE",
     duration: "4:50",
     description: "דבק צמנטי משופר לפולימרים (C2TE-S1) להדבקת גרניט פורצלן, קרמיקה ופסיפס על קירות ורצפות פנים וחוץ.",
@@ -237,6 +205,8 @@ export const TRAINING_PRODUCTS: TrainingProduct[] = [
       "סרגלי מתכת",
       "שפכטל חוץ",
     ],
+    youtubeUrl: "https://www.youtube.com/watch?v=N4k3bZ8yY6w",
+    videoId: "N4k3bZ8yY6w",
     videoTitle: "אופן יישום שכבות טיח: הרבצה צמנטית, סרגלי גובה וטיח תרמי מבודד",
     duration: "5:35",
     description: "מערכת טיח תלת-שכבתית לבידוד תרמי של מעטפת המבנה: שכבת הרבצה 720, טיח תרמי ושכבת גמר צבעונית.",
@@ -267,6 +237,8 @@ export const TRAINING_PRODUCTS: TrainingProduct[] = [
       "חוט קשירה",
       "ברזל מצולע",
     ],
+    youtubeUrl: "https://www.youtube.com/watch?v=d_Z9xK6aT8w",
+    videoId: "d_Z9xK6aT8w",
     videoTitle: "עקרונות הנחת רשתות מרותכות, קוביות מרווח וקשירת ברזל לפני יציקה",
     duration: "4:40",
     description: "הנחיות קריטיות להנחת זיון ברזל: חפיפת רשתות (לפחות 2 עיניים), שימוש בקוביות בטון לשמירת כיסוי מינימלי, וקשירה יציבה.",
@@ -317,25 +289,18 @@ export function findTrainingVideos(query: string): TrainingProduct[] {
   for (const product of TRAINING_PRODUCTS) {
     let score = 0
 
-    // Exact SKU match in query (highest priority)
-    if (product.sku && normalizedQuery.includes(product.sku.toLowerCase())) {
-      score += 50
-    }
-
     // Match in product name
     if (product.name.toLowerCase().includes(normalizedQuery)) {
-      score += 20
-    } else if (normalizedQuery.includes(product.name.toLowerCase())) {
-      score += 15
+      score += 10
     }
 
     // Match in keywords
     for (const keyword of product.keywords) {
       const lowerKw = keyword.toLowerCase()
       if (normalizedQuery.includes(lowerKw)) {
-        score += 8
+        score += 5
       } else if (lowerKw.includes(normalizedQuery)) {
-        score += 4
+        score += 3
       }
     }
 

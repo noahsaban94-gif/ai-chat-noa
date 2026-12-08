@@ -1,18 +1,17 @@
 import type React from "react"
 import type { Metadata, Viewport } from "next"
-import { SonnerToaster } from "@/components/ui/sonner-toaster"
-import { OneSignalInit } from "@/components/onesignal-init"
-import { ServiceWorkerRegister } from "@/components/pwa/sw-register"
+import { Geist, Geist_Mono } from "next/font/google"
+import { Toaster } from "sonner"
 import "./globals.css"
 
+const _geist = Geist({ subsets: ["latin"] })
+const _geistMono = Geist_Mono({ subsets: ["latin"] })
+
 export const metadata: Metadata = {
-  title: "נועה — מדריכת הדלפק החכמה | ח. סבן חומרי בניין",
-  description: "מערכת פנימית חכמה לנציגי הדלפק והלוגיסטיקה של ח. סבן חומרי בניין (1994) בע״מ",
+  title: "נועה AI ❤️ | ח. סבן חומרי בניין",
+  description: "העוזרת האישית והמוח הלוגיסטי-תפעולי של ראמי מסארוה בחברת ח. סבן חומרי בניין (1994) בע״מ",
+  generator: "v0.app",
   applicationName: "נועה AI",
-  openGraph: {
-    title: "נועה — מדריכת הדלפק החכמה | ח. סבן חומרי בניין",
-    description: "מערכת פנימית חכמה לנציגי הדלפק והלוגיסטיקה של ח. סבן חומרי בניין (1994) בע״מ",
-  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
@@ -57,18 +56,14 @@ export const metadata: Metadata = {
       },
     ],
   },
-  verification: {
-    google: "628FdW8QNF-wHQVGmWN_2AGzUGE9z7CPeDpoWfvc2HU",
-  },
-  other: {
-    "google-site-verification": "628FdW8QNF-wHQVGmWN_2AGzUGE9z7CPeDpoWfvc2HU",
-  },
 }
 
 export const viewport: Viewport = {
-  themeColor: "#ffffff",
+  themeColor: "#2563eb",
   width: "device-width",
   initialScale: 1,
+  maximumScale: 1,
+  userScalable: false,
   viewportFit: "cover",
 }
 
@@ -80,18 +75,61 @@ export default function RootLayout({
   return (
     <html lang="he" dir="rtl">
       <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link
-          rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+        {/* OneSignal Web Push - safely initialized only on configured origin */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `
+              (function() {
+                try {
+                  window.addEventListener("error", function(e) {
+                    if (e && e.message && e.message.indexOf("Can only be used on") !== -1) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      return true;
+                    }
+                  }, true);
+
+                  window.addEventListener("unhandledrejection", function(e) {
+                    var reason = e && (e.reason ? (typeof e.reason === "string" ? e.reason : (e.reason.message || "")) : "");
+                    if (reason && reason.indexOf("Can only be used on") !== -1) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      return true;
+                    }
+                  }, true);
+
+                  var hostname = window.location.hostname;
+                  var isAllowedHost = hostname === "ai-chat-noa.vercel.app" || hostname === "localhost" || hostname === "127.0.0.1";
+                  if (!isAllowedHost) {
+                    return;
+                  }
+
+                  window.OneSignalDeferred = window.OneSignalDeferred || [];
+                  var script = document.createElement("script");
+                  script.src = "https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js";
+                  script.defer = true;
+                  document.head.appendChild(script);
+
+                  OneSignalDeferred.push(async function(OneSignal) {
+                    try {
+                      await OneSignal.init({
+                        appId: "8f9c9417-530c-41e2-8a65-850d10758258",
+                        allowLocalhostAsSecureOrigin: true,
+                        notifyButton: { enable: false }
+                      });
+                    } catch (initErr) {
+                    }
+                  });
+                } catch (err) {
+                }
+              })();
+            `,
+          }}
         />
       </head>
-      <body className="font-sans antialiased bg-stone-50 text-stone-900 overflow-hidden selection:bg-emerald-100 selection:text-emerald-950">
-        <ServiceWorkerRegister />
-        <OneSignalInit />
+      <body className="font-sans antialiased">
         {children}
-        <SonnerToaster />
+        <Toaster position="top-center" richColors />
       </body>
     </html>
   )
