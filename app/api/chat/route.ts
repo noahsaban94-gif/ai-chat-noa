@@ -22,10 +22,12 @@ import {
 import type { AuthorizedUser } from "@/lib/types/device-auth"
 
 let aiClient: GoogleGenAI | null = null
+let cachedApiKey: string | undefined
 
 function getGenAI(): GoogleGenAI {
-  if (!aiClient) {
-    const apiKey = process.env.GEMINI_API_KEY
+  const apiKey = process.env.GEMINI_API_KEY?.trim()
+  if (!aiClient || cachedApiKey !== apiKey) {
+    cachedApiKey = apiKey
     aiClient = new GoogleGenAI({
       apiKey,
       httpOptions: {
@@ -373,12 +375,16 @@ export async function POST(req: Request) {
       }
     }
 
-    if (!process.env.GEMINI_API_KEY) {
+    if (!process.env.GEMINI_API_KEY?.trim()) {
       return new Response(
-        "Please provide a GEMINI_API_KEY in your environment to chat with the AI assistant.",
+        JSON.stringify({
+          error: "MISSING_GEMINI_API_KEY",
+          message:
+            "מפתח GEMINI_API_KEY אינו מוגדר בסביבת השרת. יש לבחור או להגדיר מפתח בחלונית Settings > Secrets (או ב-Environment Variables) ולנסות שוב.",
+        }),
         {
-          status: 200,
-          headers: { "Content-Type": "text/plain; charset=utf-8" },
+          status: 503,
+          headers: { "Content-Type": "application/json; charset=utf-8" },
         },
       )
     }
@@ -876,12 +882,35 @@ ${matchedClientPrompt}
     })
   } catch (error) {
     console.error("Chat API error:", error)
+    const rawMsg = error instanceof Error ? error.message : String(error || "An unexpected error occurred")
+    const statusFromError =
+      typeof error === "object" && error !== null && "status" in error
+        ? Number((error as { status?: unknown }).status)
+        : NaN
+
+    let httpStatus = Number.isFinite(statusFromError) && statusFromError >= 400 ? statusFromError : 500
+    let userMessage = rawMsg
+
+    if (rawMsg.includes("PERMISSION_DENIED") || httpStatus === 403) {
+      httpStatus = 403
+      userMessage =
+        "שגיאת הרשאה מ-Gemini API (403). יש לבדוק או לעדכן את מפתח GEMINI_API_KEY בחלונית Settings > Secrets ולנסות שוב."
+    } else if (rawMsg.includes("API_KEY_INVALID") || rawMsg.includes("API key not valid")) {
+      httpStatus = 400
+      userMessage =
+        "מפתח GEMINI_API_KEY שהוגדר אינו תקין. יש לבדוק את המפתח בחלונית Settings > Secrets ולנסות שוב."
+    } else if (rawMsg.includes("RESOURCE_EXHAUSTED") || httpStatus === 429) {
+      httpStatus = 429
+      userMessage =
+        "חריגה ממכסת הבקשות של Gemini API (429). נסה שוב בעוד רגע או בדוק את הגדרות המפתח ב-Settings > Secrets."
+    }
 
     return new Response(
       JSON.stringify({
-        error: error instanceof Error ? error.message : "An unexpected error occurred",
+        error: rawMsg,
+        message: userMessage,
       }),
-      { status: 500, headers: { "Content-Type": "application/json" } },
+      { status: httpStatus, headers: { "Content-Type": "application/json; charset=utf-8" } },
     )
   }
 }

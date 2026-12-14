@@ -2,11 +2,20 @@ import { GoogleGenAI } from "@google/genai"
 import { NextRequest, NextResponse } from "next/server"
 
 let aiClient: GoogleGenAI | null = null
+let cachedApiKey: string | undefined
 
 function getGenAI(): GoogleGenAI {
-  if (!aiClient) {
-    const apiKey = process.env.GEMINI_API_KEY
-    aiClient = new GoogleGenAI({ apiKey })
+  const apiKey = process.env.GEMINI_API_KEY?.trim()
+  if (!aiClient || cachedApiKey !== apiKey) {
+    cachedApiKey = apiKey
+    aiClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          "User-Agent": "aistudio-build",
+        },
+      },
+    })
   }
   return aiClient
 }
@@ -20,8 +29,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "No audio file provided" }, { status: 400 })
     }
 
-    if (!process.env.GEMINI_API_KEY) {
-      return NextResponse.json({ error: "Missing GEMINI_API_KEY" }, { status: 500 })
+    if (!process.env.GEMINI_API_KEY?.trim()) {
+      return NextResponse.json({ error: "Missing GEMINI_API_KEY" }, { status: 503 })
     }
 
     const arrayBuffer = await audioFile.arrayBuffer()
@@ -34,7 +43,7 @@ export async function POST(req: NextRequest) {
     let response
     try {
       response = await ai.models.generateContent({
-        model: "gemini-3.6-flash",
+        model: "gemini-3.5-transcribe",
         contents: [
           {
             role: "user",
@@ -58,7 +67,7 @@ export async function POST(req: NextRequest) {
     } catch (primaryErr) {
       console.warn("Primary transcribe model failed, using fallback:", primaryErr)
       response = await ai.models.generateContent({
-        model: "gemini-3.8-flash",
+        model: "gemini-4-hydrogen",
         contents: [
           {
             role: "user",

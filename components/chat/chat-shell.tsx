@@ -115,12 +115,16 @@ async function safeReadJsonResponse<T extends Record<string, unknown>>(
   try {
     return { data: JSON.parse(rawText) as T, rawText }
   } catch {
+    const isHtml = rawText.trimStart().startsWith("<")
+    let message = rawText
+    if (isHtml) {
+      message =
+        res.status === 403
+          ? "הגישה נדחתה זמנית (403) על ידי שרת התצוגה המקדימה/האירוח. נא לרענן את הדף או לפתוח מחדש את התצוגה המקדימה מתוך AI Studio ולנסות שוב."
+          : `שגיאת שרת (${res.status}) בעיבוד הבקשה`
+    }
     return {
-      data: {
-        message: rawText.trimStart().startsWith("<")
-          ? `שגיאת שרת (${res.status}) בעיבוד הבקשה`
-          : rawText,
-      } as unknown as T,
+      data: { message } as unknown as T,
       rawText,
     }
   }

@@ -2,11 +2,21 @@ import { GoogleGenAI } from "@google/genai"
 import { NextRequest, NextResponse } from "next/server"
 
 let aiClient: GoogleGenAI | null = null
+let cachedApiKey: string | undefined
 
 function getGenAI(): GoogleGenAI {
-  if (!aiClient) {
-    const apiKey = process.env.GEMINI_API_KEY
-    aiClient = new GoogleGenAI({ apiKey })
+  const apiKey = process.env.GEMINI_API_KEY?.trim()
+  if (!aiClient || cachedApiKey !== apiKey) {
+    cachedApiKey = apiKey
+    aiClient = new GoogleGenAI({
+      apiKey,
+      apiVersion: "v1beta",
+      httpOptions: {
+        headers: {
+          "User-Agent": "aistudio-build",
+        },
+      },
+    })
   }
   return aiClient
 }
@@ -82,8 +92,8 @@ function cleanTextForSpeech(text: string): string {
 
 export async function POST(req: NextRequest) {
   try {
-    if (!process.env.GEMINI_API_KEY) {
-      return NextResponse.json({ error: "Missing GEMINI_API_KEY" }, { status: 500 })
+    if (!process.env.GEMINI_API_KEY?.trim()) {
+      return NextResponse.json({ error: "Missing GEMINI_API_KEY" }, { status: 503 })
     }
 
     const body = await req.json().catch(() => ({}))
@@ -99,7 +109,7 @@ export async function POST(req: NextRequest) {
     const promptText = `דברי בקול עברי נשי מלא, חם, טבעי ונעים: ${cleanedText}`
 
     const response = await ai.models.generateContent({
-      model: "gemini-3.1-flash-tts-preview",
+      model: "gemini-3.8-flash-lite-tts",
       contents: [{ parts: [{ text: promptText }] }],
       config: {
         responseModalities: ["AUDIO"],
